@@ -81,7 +81,6 @@ class Application {
     bool showConfiguration_ {false};
     bool showModelInfo_ {false};
     TextEditor shaderEditor_;
-    std::string shaderEditorText_;
     float editorTextScale_ {1.0F};
     bool vsyncEnabled_ {true};
     glm::vec4 renderBackgroundColor_ {0.09F, 0.10F, 0.13F, 1.0F};

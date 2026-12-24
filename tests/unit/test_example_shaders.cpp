@@ -1,8 +1,29 @@
 #include "catch2/catch_test_macros.hpp"
 
 #include "services/files/ShaderFileService.h"
+#include "rendering/models/AssimpModelLoader.h"
+#include "rendering/shaders/UniformIntrospectionService.h"
 
 #include <filesystem>
+
+TEST_CASE("textured shader samples the bundled model's diffuse texture slot") {
+    const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
+    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "textured.glsl");
+    const auto model = shadereditor::AssimpModelLoader {}.load(root / "assets" / "models" / "Fox" / "Fox.glb");
+    REQUIRE(model.success);
+    bool matchesSampler = false;
+    for (const auto& uniform : shadereditor::UniformIntrospectionService {}.discover(shader)) {
+        for (const auto& mesh : model.document.meshes) {
+            for (const auto& slot : mesh.material.textureSlots) {
+                if (uniform.kind == "sampler2D" && uniform.name == slot.shaderUniformName &&
+                    !slot.embeddedImageData.empty()) {
+                    matchesSampler = true;
+                }
+            }
+        }
+    }
+    REQUIRE(matchesSampler);
+}
 
 TEST_CASE("example shaders can be loaded from assets") {
     shadereditor::ShaderFileService service;

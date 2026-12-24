@@ -23,14 +23,15 @@ void PreviewInteractionState::zoom(float wheelDelta) {
 
 void PreviewInteractionState::reset() {
     orbitAngles = glm::vec2(0.0F);
-    panOffset = glm::vec3(0.0F);
+    panOffset = sceneCenter;
     cameraDistance = 4.0F * sceneScale;
 }
 
-void PreviewInteractionState::setSceneScale(float scale) {
+void PreviewInteractionState::setSceneScale(float scale, const glm::vec3& center) {
     // Guard against degenerate models (e.g. a single point, or a load that produced no vertices)
     // collapsing the camera distance to zero, which would make the preview unusable.
     sceneScale = scale > 0.0001F ? scale : 1.0F;
+    sceneCenter = center;
     reset();
 }
 }  // namespace shadereditor

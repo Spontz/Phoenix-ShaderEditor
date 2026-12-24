@@ -70,6 +70,8 @@ bool WorkspaceController::updateShaders() {
     const auto previousRenderTargetKind = renderSession_.renderTargetKind;
     const auto previousLoadedModelId = renderSession_.loadedModelId;
     const auto previousSelectedAnimationIndex = renderSession_.selectedAnimationIndex;
+    const auto previousAnimationLoopMode = renderSession_.animationLoopMode;
+    const auto previousActiveCameraIndex = renderSession_.activeCameraIndex;
     const auto previousBackgroundColor = renderSession_.backgroundColor;
     const auto nextSession = previewRenderer_.updatePreview(editorState_.document(), previousPrimitive, uniformState_.definitions());
     if (nextSession.frameStatus == FrameStatus::Error) {
@@ -83,6 +85,8 @@ bool WorkspaceController::updateShaders() {
     renderSession_.renderTargetKind = previousRenderTargetKind;
     renderSession_.loadedModelId = previousLoadedModelId;
     renderSession_.selectedAnimationIndex = previousSelectedAnimationIndex;
+    renderSession_.animationLoopMode = previousAnimationLoopMode;
+    renderSession_.activeCameraIndex = previousActiveCameraIndex;
     renderSession_.backgroundColor = previousBackgroundColor;
     refreshUniforms();
     diagnostics_.addInfo("Updated shader preview.");
@@ -131,7 +135,15 @@ void WorkspaceController::setRenderBackgroundColor(const glm::vec4& color) {
         std::clamp(color.a, 0.0F, 1.0F));
 }
 
-bool WorkspaceController::handleKeyChord(const std::string& chord) { return chord == "Ctrl+Enter" ? updateShaders() : false; }
+bool WorkspaceController::handleKeyChord(const std::string& chord) {
+    if (chord == "Ctrl+Enter") {
+        return updateShaders();
+    }
+    if (chord == "Ctrl+S") {
+        return saveShaders();
+    }
+    return false;
+}
 
 void WorkspaceController::selectPrimitive(const std::string& primitiveId) {
     // Switching back to a primitive leaves any loaded model cached in previewRenderer_ (see
@@ -166,6 +178,7 @@ bool WorkspaceController::openModel(const std::filesystem::path& modelPath) {
     // Capture the bounding radius before the document is moved into previewRenderer_, so the
     // preview camera can be reframed proportionally to this model's actual size.
     const float boundingRadius = result.document.boundingRadius();
+    const glm::vec3 boundsCenter = result.document.boundsCenter();
     // Built while the document is still owned here, so the "Model info" panel reflects exactly
     // what was imported without needing a second Assimp parse.
     ModelInfoSummary summary = buildModelInfoSummary(result.document);
@@ -193,7 +206,7 @@ bool WorkspaceController::openModel(const std::filesystem::path& modelPath) {
     // Rescale zoom/orbit/pan sensitivity to this model's size (built-in primitives are ~1 unit
     // across, so a radius near zero would otherwise leave the camera clipped through/miles away
     // from an arbitrarily large or small imported model). setSceneScale() also resets orbit/pan.
-    renderSession_.interactionState.setSceneScale(boundingRadius > 0.0F ? boundingRadius : 1.0F);
+    renderSession_.interactionState.setSceneScale(boundingRadius > 0.0F ? boundingRadius : 1.0F, boundsCenter);
     diagnostics_.addInfo("Imported model: " + modelPath.string());
     // A newly imported model must render with its own imported textures (bound per-mesh by
     // PreviewRenderer::bindMeshMaterial), never with a texture the user had loaded by hand for
@@ -219,7 +232,8 @@ bool WorkspaceController::selectModel() {
     // defaults. This keeps the original AABB-based framing when switching back without loading
     // the model again.
     const float boundingRadius = previewRenderer_.activeModelBoundingRadius();
-    renderSession_.interactionState.setSceneScale(boundingRadius > 0.0F ? boundingRadius : 1.0F);
+    renderSession_.interactionState.setSceneScale(boundingRadius > 0.0F ? boundingRadius : 1.0F,
+                                                  previewRenderer_.activeModelBoundsCenter());
     // Switching back to the cached model must show its own imported textures again, not any
     // manual texture the user assigned while a primitive was active in between.
     uniformState_.clearTextureValues();

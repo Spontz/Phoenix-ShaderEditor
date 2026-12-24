@@ -139,7 +139,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         }
 
         beginModelFrame(program_, width, height, session.backgroundColor);
-        applyUniforms(program_, session, uniforms);
+        const int firstMaterialTextureUnit = applyUniforms(program_, session, uniforms);
         // The animator recomputes bone transforms fresh every frame from the current playback
         // time, so animation always reflects Play/Pause/Reset state exactly (no stale caching).
         const std::vector<glm::mat4> boneTransforms =
@@ -198,7 +198,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
             uploadMeshTransforms(program_, camera, meshModelMatrix);
 
             if (mesh.materialIndex < 0 || mesh.materialIndex != boundMaterial) {
-                bindMeshMaterial(mesh.material, program_);
+                bindMeshMaterial(mesh.material, program_, firstMaterialTextureUnit);
                 boundMaterial = mesh.materialIndex;
             }
 
@@ -708,7 +708,7 @@ GLuint PreviewRenderer::uploadRgbaTexture(const unsigned char* pixels, int width
     return texture;
 }
 
-void PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms) {
+int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms) {
     glUseProgram(program);
 
     // One resolved camera drives every camera-derived uniform this frame. Because "MVP" is
@@ -752,6 +752,7 @@ void PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session
 
         // Upload the exact runtime shape discovered by the uniform metadata layer.
         if (const auto* value = std::get_if<std::string>(&uniform.currentValue)) {
+            glActiveTexture(GL_TEXTURE0 + textureUnit);
             if (value->empty()) {
                 // No texture selected for this sampler (e.g. switching from an imported model,
                 // which leaves its texture_diffuse1/etc. bound to low texture units in GL's global
@@ -759,7 +760,6 @@ void PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session
                 // but has no texture of its own). Explicitly unbind whatever texture is currently
                 // sitting in this unit and point the sampler at it, otherwise the primitive would
                 // keep sampling the previous model's texture that happens to still be bound there.
-                glActiveTexture(GL_TEXTURE0 + textureUnit);
                 glBindTexture(GL_TEXTURE_2D, 0);
                 glUniform1i(location, textureUnit);
                 ++textureUnit;
@@ -787,7 +787,6 @@ void PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session
                 stbi_image_free(pixels);
                 textures_.emplace(*value, texture);
             }
-            glActiveTexture(GL_TEXTURE0 + textureUnit);
             glBindTexture(GL_TEXTURE_2D, texture);
             glUniform1i(location, textureUnit);
             ++textureUnit;
@@ -830,6 +829,7 @@ void PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session
             glUniformMatrix4fv(location, 1, GL_FALSE, glm::value_ptr(*value));
         }
     }
+    return textureUnit;
 }
 
 void PreviewRenderer::renderPrimitive(const PreviewPrimitive& primitive, GLuint program, int width, int height, const glm::vec4& clearColor) {
@@ -885,7 +885,7 @@ void PreviewRenderer::uploadMeshTransforms(GLuint program, const ResolvedCamera&
     }
 }
 
-void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program) {
+void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, int firstTextureUnit) {
     // Upload the material colors using Phoenix's exact uniform names (FR-016) so bump-mapping,
     // PBR, etc. shaders authored against Phoenix conventions work unmodified against imports.
     const GLint ambientLocation = glGetUniformLocation(program, "Mat_Ka");
@@ -966,7 +966,7 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program) 
     // (e.g. "texture_diffuse1") that AssimpModelLoader assigned for each (see FR-015). Textures
     // may either live on disk (sourcePath) or be embedded directly in the model file (glTF/.glb),
     // in which case embeddedImageData holds the still-encoded bytes to decode instead.
-    int textureUnit = 0;
+    int textureUnit = firstTextureUnit;
     for (auto& slot : material.textureSlots) {
         const GLint location = glGetUniformLocation(program, slot.shaderUniformName.c_str());
         if (location < 0) {
@@ -975,6 +975,8 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program) 
         // ModelTextureSlot::glTextureId memoizes the resolved GL texture for this slot. Without it
         // an embedded texture would be re-hashed over its full encoded byte range on every bind,
         // every frame, just to look up an already-uploaded texture.
+        // Uploading a new texture binds it immediately, so select its unit first.
+        glActiveTexture(GL_TEXTURE0 + textureUnit);
         GLuint texture = slot.glTextureId;
         if (texture == 0) {
             texture = slot.embeddedImageData.empty() ? textureForPath(slot.sourcePath)
@@ -984,7 +986,6 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program) 
         if (texture == 0) {
             continue;
         }
-        glActiveTexture(GL_TEXTURE0 + textureUnit);
         glBindTexture(GL_TEXTURE_2D, texture);
         glUniform1i(location, textureUnit);
         ++textureUnit;

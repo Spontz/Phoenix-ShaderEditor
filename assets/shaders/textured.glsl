@@ -13,8 +13,8 @@ void main() {
 #type fragment
 #version 460 core
 out vec4 FragColor;
-uniform sampler2D imageTexture;
+uniform sampler2D texture_diffuse1;
 in vec2 vUv;
 void main() {
-    FragColor = texture(imageTexture, vUv);
+    FragColor = texture(texture_diffuse1, vUv);
 }

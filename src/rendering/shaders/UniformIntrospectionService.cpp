@@ -7,10 +7,43 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <sstream>
 
 namespace shadereditor {
 namespace {
+std::string withoutComments(const std::string& source) {
+    std::string result;
+    result.reserve(source.size());
+    bool lineComment = false;
+    bool blockComment = false;
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        const char current = source[i];
+        const char next = i + 1 < source.size() ? source[i + 1] : '\0';
+        if (lineComment) {
+            if (current == '\n') {
+                lineComment = false;
+                result += '\n';
+            }
+        } else if (blockComment) {
+            if (current == '*' && next == '/') {
+                blockComment = false;
+                ++i;
+            } else if (current == '\n') {
+                result += '\n';
+            }
+        } else if (current == '/' && (next == '/' || next == '*')) {
+            lineComment = next == '/';
+            blockComment = next == '*';
+            result += ' ';
+            ++i;
+        } else {
+            result += current;
+        }
+    }
+    return result;
+}
+
 // Phoenix engine auto-uniforms recognized by name: their value is supplied automatically by
 // ShaderEditor (playback clock, active mesh material, bone animator) rather than by the user.
 // Each entry pairs the exact Phoenix uniform name with the GLSL type it must declare to be
@@ -141,7 +174,7 @@ UniformDefinition makeUniformDefinition(const std::string& type, const std::stri
 }
 
 void collectUniforms(const std::string& source, std::vector<UniformDefinition>& uniforms) {
-    std::istringstream input(source);
+    std::istringstream input(withoutComments(source));
     std::string token;
     while (input >> token) {
         if (token == "uniform") {
@@ -162,6 +195,11 @@ void collectUniforms(const std::string& source, std::vector<UniformDefinition>& 
             // camera, so they must never be discovered as user-editable uniforms (FR-012). Phoenix
             // declares "view"/"projection" the same way it declares "model"/"MVP".
             if (name == "MVP" || name == "uCameraPos" || name == "model" || name == "view" || name == "projection") {
+                continue;
+            }
+            if (std::any_of(uniforms.begin(), uniforms.end(), [&name](const UniformDefinition& existing) {
+                    return existing.name == name;
+                })) {
                 continue;
             }
             UniformDefinition uniform = makeUniformDefinition(type, name);

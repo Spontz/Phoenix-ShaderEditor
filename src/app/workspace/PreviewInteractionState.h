@@ -8,6 +8,7 @@ namespace shadereditor {
 struct PreviewInteractionState {
     glm::vec2 orbitAngles {0.0F, 0.0F};
     glm::vec3 panOffset {0.0F, 0.0F, 0.0F};
+    glm::vec3 sceneCenter {0.0F, 0.0F, 0.0F};
     float cameraDistance {4.0F};
 
     // Scale factor derived from the active model's bounding size (built-in primitives use the
@@ -27,6 +28,6 @@ struct PreviewInteractionState {
     void reset();
     // Sets a new sceneScale (e.g. after loading a model) and immediately reframes the camera
     // to a sensible default distance for that scale.
-    void setSceneScale(float scale);
+    void setSceneScale(float scale, const glm::vec3& center = glm::vec3(0.0F));
 };
 }  // namespace shadereditor

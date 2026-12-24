@@ -3,6 +3,20 @@
 #include "editor/ShaderPairDocument.h"
 #include "rendering/shaders/UniformIntrospectionService.h"
 
+TEST_CASE("uniform introspection ignores comments and deduplicates shared uniforms") {
+    shadereditor::ShaderPairDocument document;
+    document.vertexSource =
+        "// uniform float commentedLine;\n"
+        "/* uniform vec3 commentedBlock;\n uniform float alsoCommented; */\n"
+        "uniform float shared; uniform vec2 vertexOnly;";
+    document.fragmentSource = "uniform float shared; uniform vec4 fragmentOnly;";
+    const auto uniforms = shadereditor::UniformIntrospectionService {}.discover(document);
+    REQUIRE(uniforms.size() == 3);
+    REQUIRE(uniforms[0].name == "shared");
+    REQUIRE(uniforms[1].name == "vertexOnly");
+    REQUIRE(uniforms[2].name == "fragmentOnly");
+}
+
 TEST_CASE("uniform introspection detects vector and matrix uniforms") {
     shadereditor::ShaderPairDocument document;
     document.vertexSource = "uniform mat4 MVP; uniform vec3 uCameraPos; uniform vec2 u_offset; void main(){}";

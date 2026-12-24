@@ -282,6 +282,9 @@ void Application::drawUi() {
     if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
         shaderEditorPanel_.pressCtrlEnter();
     }
+    if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+        workspace_.handleKeyChord("Ctrl+S");
+    }
 
     drawWorkspaceHost();
     drawShaderEditorWindow();
@@ -583,22 +586,12 @@ void Application::drawShaderEditorWindow() {
             editorState.updateSource(source);
         }
 
-        if (shaderEditorText_ != source) {
-            shaderEditor_.SetText(source);
-            // Use the editor's own (possibly normalized, e.g. trailing newline) text as the new
-            // baseline so the next comparison isn't tripped by cosmetic differences the widget
-            // itself introduces - that used to mark a freshly loaded/opened shader as dirty.
-            shaderEditorText_ = shaderEditor_.GetText();
-        }
+        shaderEditorPanel_.synchronizeText(shaderEditor_, source);
         ImVec2 editorSize = ImGui::GetContentRegionAvail();
         editorSize.y = std::max(1.0F, editorSize.y);
         shaderEditor_.SetFontScale(editorTextScale_);
         shaderEditor_.Render("##phoenix-source", editorSize, true);
-        const std::string editedSource = shaderEditor_.GetText();
-        if (editedSource != shaderEditorText_) {
-            shaderEditorText_ = editedSource;
-            editorState.updateSource(editedSource);
-        }
+        shaderEditorPanel_.applyTextChanges(shaderEditor_);
     }
     ImGui::End();
 }

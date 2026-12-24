@@ -65,6 +65,9 @@ class PreviewRenderer {
     [[nodiscard]] float activeModelBoundingRadius() const {
         return activeModel_ == nullptr ? 0.0F : activeModel_->boundingRadius();
     }
+    [[nodiscard]] glm::vec3 activeModelBoundsCenter() const {
+        return activeModel_ == nullptr ? glm::vec3(0.0F) : activeModel_->boundsCenter();
+    }
 
   private:
     struct MeshBuffers {
@@ -102,11 +105,11 @@ class PreviewRenderer {
     bool ensureFramebuffer(int width, int height, std::string& errorMessage);
     bool ensureMesh(const PreviewPrimitive& primitive, std::string& errorMessage);
     bool ensureModelGpuResources(std::string& errorMessage);
-    void applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms);
+    int applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms);
     // Binds one imported mesh's textures/material colors/bone matrices and issues its draw call.
     static void uploadMeshTransforms(GLuint program, const ResolvedCamera& camera, const glm::mat4& modelMatrix);
     // Binds one material's uniforms and textures. Called once per material group, not per mesh.
-    void bindMeshMaterial(ModelMaterial& material, GLuint program);
+    void bindMeshMaterial(ModelMaterial& material, GLuint program, int firstTextureUnit);
     // Mesh indices ordered so that meshes sharing a material are drawn consecutively, with every
     // opaque instance before every transparent one (see materialSortedMeshOrder's definition).
     const std::vector<std::size_t>& materialSortedMeshOrder();

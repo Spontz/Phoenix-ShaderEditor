@@ -124,8 +124,8 @@ a built-in primitive or an imported model.
   (`intensity`, `tint`) with no lighting.
 - `diagnostics.glsl` — outputs solid white; useful for isolating whether a
   problem is in geometry/transform setup or in shading.
-- `textured.glsl` — samples a single `sampler2D imageTexture` and outputs it
-  unlit.
+- `textured.glsl` — displays `texture_diffuse1` unlit. Imported model materials
+  supply it automatically; for primitives, select an image in the Uniforms panel.
 - `pixel_lighting.glsl` — per-pixel ambient + diffuse + specular lighting
   using a face normal derived from screen-space derivatives (`dFdx`/`dFdy`).
 
@@ -310,6 +310,15 @@ containing `scripts\buildsystems\vcpkg.cmake`, then configure again.
 ```powershell
 cmake --build --preset default
 ctest --preset default
+```
+
+To include the OpenGL texture-rendering regression test, run on a desktop with
+OpenGL 4.6 support:
+
+```powershell
+$env:SHADEREDITOR_TEST_OPENGL = "1"
+ctest --preset default
+Remove-Item Env:\SHADEREDITOR_TEST_OPENGL
 ```
 
 Launch:
