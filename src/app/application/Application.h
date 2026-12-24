@@ -80,6 +80,12 @@ class Application {
     bool showShaderHelp_ {false};
     bool showConfiguration_ {false};
     bool showModelInfo_ {false};
+    bool showSearch_ {false};
+    bool showReplace_ {false};
+    bool focusSearch_ {false};
+    std::string searchText_;
+    std::string replaceText_;
+    std::string searchStatus_;
     TextEditor shaderEditor_;
     float editorTextScale_ {1.0F};
     bool vsyncEnabled_ {true};

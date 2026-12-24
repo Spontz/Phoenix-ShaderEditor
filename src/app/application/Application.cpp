@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
+#include <imgui_stdlib.h>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -561,6 +562,24 @@ void Application::drawShaderEditorWindow() {
     const auto& document = editorState.document();
     std::string source = document.source;
     if (ImGui::Begin("Shader Editor", &showShaderEditor_)) {
+        const auto openSearch = [&](bool replace) {
+            showSearch_ = true;
+            showReplace_ = replace;
+            focusSearch_ = true;
+            searchStatus_.clear();
+            const std::string selection = shaderEditor_.GetSelectedText();
+            if (!selection.empty() && selection.find('\n') == std::string::npos) {
+                searchText_ = selection;
+            }
+        };
+        const bool editorFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if (editorFocused && ImGui::IsKeyDown(ImGuiMod_Ctrl)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+                openSearch(false);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_H, false)) {
+                openSearch(true);
+            }
+        }
         const std::string shaderName = document.shaderPath.has_value()
             ? document.shaderPath->string()
             : std::string("Untitled shader");
@@ -581,17 +600,88 @@ void Application::drawShaderEditorWindow() {
             shaderEditorPanel_.pressUpdateButton();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Format Shader")) {
-            source = formatShaderSource(source);
-            editorState.updateSource(source);
+        const bool formatRequested = ImGui::Button("Format Shader");
+        ImGui::SameLine();
+        if (ImGui::Button("Search")) {
+            openSearch(false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Search and Replace")) {
+            openSearch(true);
         }
 
         shaderEditorPanel_.synchronizeText(shaderEditor_, source);
+        if (formatRequested) {
+            shaderEditor_.ReplaceAllText(formatShaderSource(source));
+        }
+
+        const auto findMatch = [&](bool backwards) {
+            searchStatus_ = shaderEditor_.FindNext(searchText_, backwards) ? "" : "No matches";
+        };
+        if (editorFocused && !searchText_.empty() && ImGui::IsKeyPressed(ImGuiKey_F3, false)) {
+            findMatch(ImGui::GetIO().KeyShift);
+        }
+        if (showSearch_) {
+            if (focusSearch_) {
+                ImGui::SetKeyboardFocusHere();
+                focusSearch_ = false;
+            }
+            ImGui::SetNextItemWidth(220.0F);
+            const bool findOnEnter = ImGui::InputText("Find", &searchText_, ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::IsItemEdited()) {
+                searchStatus_.clear();
+            }
+            if (findOnEnter && !searchText_.empty()) {
+                findMatch(ImGui::GetIO().KeyShift);
+                focusSearch_ = true;
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(searchText_.empty());
+            if (ImGui::Button("Previous")) {
+                findMatch(true);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Next")) {
+                findMatch(false);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Close")) {
+                showSearch_ = false;
+            }
+
+            if (showReplace_) {
+                ImGui::SetNextItemWidth(220.0F);
+                ImGui::InputText("Replace with", &replaceText_);
+                ImGui::SameLine();
+                ImGui::BeginDisabled(searchText_.empty());
+                if (ImGui::Button("Replace one")) {
+                    if (shaderEditor_.ReplaceNext(searchText_, replaceText_)) {
+                        searchStatus_ = "Replaced 1";
+                    } else {
+                        searchStatus_ = shaderEditor_.FindMatches(searchText_).empty() ? "No matches" : "No changes";
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Replace all")) {
+                    const size_t count = shaderEditor_.ReplaceAll(searchText_, replaceText_);
+                    searchStatus_ = count > 0 ? "Replaced " + std::to_string(count)
+                                              : (shaderEditor_.FindMatches(searchText_).empty() ? "No matches" : "No changes");
+                }
+                ImGui::EndDisabled();
+            }
+            if (!searchStatus_.empty()) {
+                ImGui::TextUnformatted(searchStatus_.c_str());
+            }
+        }
         ImVec2 editorSize = ImGui::GetContentRegionAvail();
         editorSize.y = std::max(1.0F, editorSize.y);
         shaderEditor_.SetFontScale(editorTextScale_);
         shaderEditor_.Render("##phoenix-source", editorSize, true);
         shaderEditorPanel_.applyTextChanges(shaderEditor_);
+        if (searchStatus_ == "No matches" && editorState.document().source != source) {
+            searchStatus_.clear();
+        }
     }
     ImGui::End();
 }

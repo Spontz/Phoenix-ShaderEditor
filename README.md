@@ -23,6 +23,9 @@ tool panels in a dockable Dear ImGui layout.
 - Configurable shader-editor text size and VSync in the `Config` panel
 - Render-panel FPS readout and configurable preview background color
 - `Ctrl+Enter` and button-driven shader recompilation
+- Shader editor undo/redo (`Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z`), literal
+  search (`Ctrl+F`), and search/replace (`Ctrl+H`)
+- Automatic highlighting of all occurrences of selected text
 - Editable runtime uniforms including `float`, `int`, `bool`, `vec2`, `vec3`,
   `vec4`, `mat2`, `mat3`, `mat4`, and `sampler2D`
 - Mouse-driven preview navigation
@@ -39,6 +42,16 @@ tool panels in a dockable Dear ImGui layout.
 - Built-in primitives (plane/cube/torus/sphere/cylinder) and imported Assimp
   models share the same 7-attribute vertex layout, so any bundled shader can
   render either a primitive or a loaded model interchangeably
+
+  ### Finding and replacing text
+
+  Use **Search** or `Ctrl+F` in the Shader Editor to find literal,
+  case-sensitive text. **Next** and **Previous** wrap around the document;
+  `Enter`/`Shift+Enter` in the Find field and `F3`/`Shift+F3` also navigate.
+  **Search and Replace** or `Ctrl+H` adds **Replace one** and **Replace all**.
+  An empty replacement removes the matches, and one undo reverses Replace all.
+  Selecting text highlights its other identical occurrences without modifying it.
+  Search fields are single-line, while selected text can span lines.
 
 ### Engine-provided uniforms
 
