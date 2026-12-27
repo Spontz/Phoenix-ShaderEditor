@@ -10,6 +10,7 @@
 #include <GLFW/glfw3.h>
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -124,6 +125,207 @@ TEST_CASE("model material textures retain separate OpenGL texture units") {
         REQUIRE(coloredPixels > 100);
         REQUIRE(glGetError() == GL_NO_ERROR);
     }
+}
+
+TEST_CASE("hatching shader renders primitives and an animated model") {
+    const char* enabled = std::getenv("SHADEREDITOR_TEST_OPENGL");
+    if (enabled == nullptr || std::string(enabled) != "1") {
+        return;
+    }
+    REQUIRE(glfwInit() == GLFW_TRUE);
+    struct ContextGuard {
+        GLFWwindow* window {nullptr};
+        ~ContextGuard() {
+            if (window != nullptr) glfwDestroyWindow(window);
+            glfwTerminate();
+        }
+    } context;
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    context.window = glfwCreateWindow(128, 128, "hatching test", nullptr, nullptr);
+    REQUIRE(context.window != nullptr);
+    glfwMakeContextCurrent(context.window);
+    REQUIRE(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0);
+
+    const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
+    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "hatching_material.glsl");
+    auto uniforms = shadereditor::UniformIntrospectionService {}.discover(shader);
+    shadereditor::PreviewRenderer renderer;
+    auto session = renderer.updatePreview(shader, "sphere", uniforms);
+    REQUIRE(session.programStatus == shadereditor::ProgramStatus::Linked);
+    session.backgroundColor = {0.0F, 0.0F, 0.0F, 1.0F};
+    const auto pixels = [&]() {
+        session = renderer.renderFrame(shader, session, uniforms, 256, 256);
+        REQUIRE(session.frameStatus == shadereditor::FrameStatus::Rendering);
+        std::vector<unsigned char> result(256 * 256 * 4);
+        glBindTexture(GL_TEXTURE_2D, session.previewTextureId);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, result.data());
+        REQUIRE(glGetError() == GL_NO_ERROR);
+        return result;
+    };
+    const auto hasVisibleSurface = [](const std::vector<unsigned char>& image) {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < image.size(); i += 4) {
+            if (image[i] > 20 || image[i + 1] > 20 || image[i + 2] > 20) ++count;
+        }
+        return count > 100;
+    };
+    const auto hatched = pixels();
+    REQUIRE(hasVisibleSurface(hatched));
+    REQUIRE(hatched == pixels());
+    std::size_t paperPixels = 0;
+    std::size_t pencilPixels = 0;
+    for (std::size_t i = 0; i < hatched.size(); i += 4) {
+        if (hatched[i] > 180 && hatched[i] > hatched[i + 1] && hatched[i + 1] > hatched[i + 2]) {
+            ++paperPixels;
+        }
+        if (hatched[i] > 20 && hatched[i] < 140) ++pencilPixels;
+    }
+    REQUIRE(paperPixels > 100);
+    REQUIRE(pencilPixels > 100);
+    const auto setFloat = [&](const char* name, float value) {
+        bool found = false;
+        for (auto& uniform : uniforms) {
+            if (uniform.name == name) {
+                uniform.currentValue = value;
+                found = true;
+            }
+        }
+        REQUIRE(found);
+    };
+    setFloat("hatchStrength", 0.0F);
+    REQUIRE(hatched != pixels());
+    setFloat("hatchStrength", 1.0F);
+    setFloat("strokeRoughness", 0.0F);
+    REQUIRE(hatched != pixels());
+    setFloat("strokeRoughness", 0.65F);
+    setFloat("paperGrain", 0.0F);
+    REQUIRE(hatched != pixels());
+    setFloat("paperGrain", 0.045F);
+    setFloat("outlineStrength", 0.0F);
+    REQUIRE(hatched != pixels());
+    setFloat("outlineStrength", 0.8F);
+
+    auto model = shadereditor::AssimpModelLoader {}.load(root / "assets" / "models" / "Fox" / "Fox.glb");
+    REQUIRE(model.success);
+    REQUIRE(!model.document.animations.empty());
+    session.interactionState.setSceneScale(model.document.boundingRadius());
+    session.interactionState.panOffset = model.document.boundsCenter();
+    REQUIRE(renderer.setActiveModel(std::move(model.document)));
+    session.renderTargetKind = shadereditor::RenderTargetKind::Model;
+    session.selectedAnimationIndex = 0;
+    session.playback.reset();
+    const auto before = pixels();
+    REQUIRE(hasVisibleSurface(before));
+    session.playback.play();
+    session.playback.advance(0.5F);
+    const auto after = pixels();
+    REQUIRE(hasVisibleSurface(after));
+    REQUIRE(before != after);
+}
+
+TEST_CASE("noise distortion shader erodes displaces and textures animated models") {
+    const char* enabled = std::getenv("SHADEREDITOR_TEST_OPENGL");
+    if (enabled == nullptr || std::string(enabled) != "1") return;
+    REQUIRE(glfwInit() == GLFW_TRUE);
+    struct ContextGuard {
+        GLFWwindow* window {nullptr};
+        ~ContextGuard() {
+            if (window != nullptr) glfwDestroyWindow(window);
+            glfwTerminate();
+        }
+    } context;
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    context.window = glfwCreateWindow(128, 128, "noise test", nullptr, nullptr);
+    REQUIRE(context.window != nullptr);
+    glfwMakeContextCurrent(context.window);
+    REQUIRE(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0);
+
+    const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
+    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "noise_distortion_material.glsl");
+    auto uniforms = shadereditor::UniformIntrospectionService {}.discover(shader);
+    shadereditor::PreviewRenderer renderer;
+    auto session = renderer.updatePreview(shader, "sphere", uniforms);
+    REQUIRE(session.programStatus == shadereditor::ProgramStatus::Linked);
+    session.backgroundColor = {0.0F, 0.0F, 0.0F, 0.0F};
+    const auto setFloat = [&](const char* name, float value) {
+        bool found = false;
+        for (auto& uniform : uniforms) {
+            if (uniform.name == name) {
+                uniform.currentValue = value;
+                found = true;
+            }
+        }
+        REQUIRE(found);
+    };
+    const auto pixels = [&]() {
+        session = renderer.renderFrame(shader, session, uniforms, 128, 128);
+        REQUIRE(session.frameStatus == shadereditor::FrameStatus::Rendering);
+        std::vector<unsigned char> image(128 * 128 * 4);
+        glBindTexture(GL_TEXTURE_2D, session.previewTextureId);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.data());
+        REQUIRE(glGetError() == GL_NO_ERROR);
+        return image;
+    };
+    const auto coverage = [](const std::vector<unsigned char>& image) {
+        std::size_t visible = 0;
+        for (std::size_t i = 0; i < image.size(); i += 4) {
+            if (image[i + 3] > 0) ++visible;
+        }
+        return visible;
+    };
+    setFloat("dissolveAmount", 0.0F);
+    setFloat("distortionAmplitude", 0.0F);
+    setFloat("uvDistortion", 0.0F);
+    session.playback.pause();
+    const auto intact = pixels();
+    REQUIRE(coverage(intact) > 100);
+    setFloat("dissolveAmount", 0.5F);
+    const auto eroded = pixels();
+    REQUIRE(coverage(eroded) > 0);
+    REQUIRE(coverage(eroded) < coverage(intact));
+    setFloat("dissolveAmount", 1.0F);
+    REQUIRE(coverage(pixels()) == 0);
+    setFloat("dissolveAmount", 0.0F);
+    setFloat("distortionAmplitude", 0.3F);
+    const auto distorted = pixels();
+    REQUIRE(distorted != intact);
+    REQUIRE(distorted == pixels());
+    session.playback.play();
+    session.playback.advance(1.0F);
+    REQUIRE(distorted != pixels());
+
+    auto model = shadereditor::AssimpModelLoader {}.load(root / "assets" / "models" / "Fox" / "Fox.glb");
+    REQUIRE(model.success);
+    REQUIRE(!model.document.animations.empty());
+    session.interactionState.setSceneScale(model.document.boundingRadius());
+    session.interactionState.panOffset = model.document.boundsCenter();
+    auto untexturedModel = model.document;
+    std::size_t removedTextures = 0;
+    for (auto& mesh : untexturedModel.meshes) {
+        removedTextures += std::erase_if(mesh.material.textureSlots, [](const shadereditor::ModelTextureSlot& slot) {
+            return slot.shaderUniformName == "texture_diffuse1";
+        });
+    }
+    REQUIRE(removedTextures > 0);
+    REQUIRE(renderer.setActiveModel(std::move(model.document)));
+    session.renderTargetKind = shadereditor::RenderTargetKind::Model;
+    session.selectedAnimationIndex = 0;
+    session.playback.reset();
+    setFloat("distortionAmplitude", 0.0F);
+    setFloat("noiseSpeed", 0.0F);
+    const auto textured = pixels();
+    REQUIRE(coverage(textured) > 100);
+    session.playback.advance(0.5F);
+    REQUIRE(textured != pixels());
+    session.playback.reset();
+    REQUIRE(renderer.setActiveModel(std::move(untexturedModel)));
+    REQUIRE(textured != pixels());
 }
 
 TEST_CASE("preview renderer updates a valid session") {

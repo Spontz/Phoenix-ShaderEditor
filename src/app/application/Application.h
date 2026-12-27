@@ -72,6 +72,8 @@ class Application {
     // Runtime paths for the bundled example shaders.
     std::filesystem::path exampleShaderPath_;
     std::filesystem::path pixelLightingShaderPath_;
+    std::filesystem::path shaderDialogDirectory_;
+    std::filesystem::path modelDialogDirectory_;
     bool showShaderEditor_ {true};
     bool showRenderView_ {true};
     bool showUniforms_ {true};

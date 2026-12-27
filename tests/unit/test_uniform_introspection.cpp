@@ -30,6 +30,38 @@ TEST_CASE("uniform introspection detects vector and matrix uniforms") {
     REQUIRE(uniforms[1].kind == "vec3");
 }
 
+TEST_CASE("uniform introspection preserves literal shader initializers") {
+    shadereditor::ShaderPairDocument document;
+    document.fragmentSource =
+        "uniform float spacing = 8.0; uniform float tint = 0.0; "
+        "uniform vec3 paper = vec3(1.0, 0.88, 0.74); "
+        "uniform vec3 light = vec3(1.0); uniform bool enabled = true; "
+        "uniform int layers = 4; uniform vec2 offset = vec2(-1.0, 2.0); "
+        "uniform vec4 color = vec4(0.2, 0.3, 0.4, 1.0);";
+    const auto uniforms = shadereditor::UniformIntrospectionService {}.discover(document);
+    REQUIRE(uniforms.size() == 8);
+    REQUIRE(std::get<float>(uniforms[0].currentValue) == 8.0F);
+    REQUIRE(std::get<float>(uniforms[1].currentValue) == 0.0F);
+    REQUIRE(std::get<glm::vec3>(uniforms[2].currentValue) == glm::vec3(1.0F, 0.88F, 0.74F));
+    REQUIRE(std::get<glm::vec3>(uniforms[3].currentValue) == glm::vec3(1.0F));
+    REQUIRE(std::get<bool>(uniforms[4].currentValue));
+    REQUIRE(std::get<int>(uniforms[5].currentValue) == 4);
+    REQUIRE(std::get<glm::vec2>(uniforms[6].currentValue) == glm::vec2(-1.0F, 2.0F));
+    REQUIRE(std::get<glm::vec4>(uniforms[7].currentValue) == glm::vec4(0.2F, 0.3F, 0.4F, 1.0F));
+    REQUIRE(uniforms[2].defaultValue == uniforms[2].currentValue);
+}
+
+TEST_CASE("unsupported initializers do not interrupt discovery of later uniforms") {
+    shadereditor::ShaderPairDocument document;
+    document.fragmentSource =
+        "uniform float expression = 1.0 / 2.0; "
+        "uniform vec3 constructed = vec3(vec2(1.0), 0.5); "
+        "uniform float spacing = 8.0;";
+    const auto uniforms = shadereditor::UniformIntrospectionService {}.discover(document);
+    REQUIRE(uniforms.size() == 3);
+    REQUIRE(std::get<float>(uniforms.back().currentValue) == 8.0F);
+}
+
 TEST_CASE("uniform introspection recognizes Phoenix auto-uniforms as read-only") {
     shadereditor::ShaderPairDocument document;
     // Playback, viewport, material, and skeletal-animation values are supplied by the app/engine,
