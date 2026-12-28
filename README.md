@@ -23,6 +23,9 @@ tool panels in a dockable Dear ImGui layout.
 - Configurable shader-editor text size and VSync in the `Config` panel
 - Render-panel FPS readout and configurable preview background color
 - `Ctrl+Enter` and button-driven shader recompilation
+- Shader editor undo/redo (`Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z`), literal
+  search (`Ctrl+F`), and search/replace (`Ctrl+H`)
+- Automatic highlighting of all occurrences of selected text
 - Editable runtime uniforms including `float`, `int`, `bool`, `vec2`, `vec3`,
   `vec4`, `mat2`, `mat3`, `mat4`, and `sampler2D`
 - Mouse-driven preview navigation
@@ -39,6 +42,26 @@ tool panels in a dockable Dear ImGui layout.
 - Built-in primitives (plane/cube/torus/sphere/cylinder) and imported Assimp
   models share the same 7-attribute vertex layout, so any bundled shader can
   render either a primitive or a loaded model interchangeably
+
+### Opening files
+
+The shader and model open dialogs each remember their own last selected folder
+during the application session. Opening one does not change the other's folder;
+cancelling keeps the previous folder. Initially, both use the executable folder.
+
+### Finding and replacing text
+
+Use **Search** or `Ctrl+F` in the Shader Editor to find literal,
+case-sensitive text. **Next** and **Previous** wrap around the document;
+`Enter`/`Shift+Enter` in the Find field and `F3`/`Shift+F3` also navigate.
+**Search and Replace** or `Ctrl+H` adds **Replace one** and **Replace all**.
+An empty replacement removes the matches, and one undo reverses Replace all.
+Selecting text highlights its other identical occurrences without modifying it.
+Search fields are single-line, while selected text can span lines. Use `Ctrl+Z`
+to undo and `Ctrl+Y` or `Ctrl+Shift+Z` to redo edits, replacements and formatting
+when the editor has focus. Opening another document clears its undo history.
+See the [archived specification](specs/archive/010-editor-search-replace/spec.md)
+for requirements and verification limitations.
 
 ### Engine-provided uniforms
 
@@ -151,6 +174,26 @@ a built-in primitive or an imported model.
   `mega_material.glsl`.
 - `rim_lighting_material.glsl` — Fresnel-style rim/silhouette highlight
   (`rimColor`/`rimPower`) over the same data pipeline.
+- `hatching_material.glsl` — pencil sketch with irregular screen-space strokes,
+  layered shadow hatching, graphite/paper grain and soft silhouette contours.
+  Supports skeletal and node animation without UV or model-scale dependence.
+  `hatchScale` is stroke spacing in pixels; adjust `strokeRoughness`,
+  `paperGrain`, `outlineStrength` and the ink/paper colors in Uniforms.
+  Material tint is off by default. Set the Render background to `(1, 0.88, 0.74)`
+  for a matching paper color. This is a surface shader, not a full-scene
+  outline/shadow postprocess; try it with the bundled animated Fox model.
+  Literal scalar and vector GLSL uniform initializers now supply the initial
+  editor values instead of generic colors/parameters. Existing compatible user
+  values are still preserved when reloading; restart the editor to preview
+  the shader's fresh defaults. Constant expressions and nested constructors are
+  not evaluated by the editor's lightweight uniform discovery.
+- `noise_distortion_material.glsl` — animated fractal-noise displacement,
+  irregular dissolve holes and UV distortion, with skeletal/node animation and
+  the same PBR/classic material texture slots as the mega shader. Adjust
+  `distortionAmplitude`, `noiseScale`, `noiseSpeed`, `dissolveAmount` (0 intact,
+  1 invisible), edge controls and `uvDistortion`. Noise advances with Play/Pause.
+  Holes reveal the background; this is not background refraction. Use a
+  subdivided mesh for displacement and scale the noise/amplitude to model units.
 - `legacy/pbr_animation_artistic.glsl` — earlier artistic PBR variant with
   extra user-editable "art direction" uniforms (`artMetallicBoost`,
   `artRoughnessBoost`, `artRoughnessBias`, `artSpecularIntensity`,

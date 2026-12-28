@@ -119,6 +119,12 @@ public:
 		}
 	};
 
+	struct TextRange
+	{
+		Coordinates start;
+		Coordinates end;
+	};
+
 	struct Identifier
 	{
 		Coordinates mLocation;
@@ -237,6 +243,11 @@ public:
 
 	void InsertText(const std::string& aValue);
 	void InsertText(const char* aValue);
+	std::vector<TextRange> FindMatches(const std::string& aText) const;
+	bool FindNext(const std::string& aText, bool aBackwards = false);
+	bool ReplaceNext(const std::string& aText, const std::string& aReplacement);
+	size_t ReplaceAll(const std::string& aText, const std::string& aReplacement);
+	void ReplaceAllText(const std::string& aText);
 
 	void MoveUp(int aAmount = 1, bool aSelect = false);
 	void MoveDown(int aAmount = 1, bool aSelect = false);
@@ -342,6 +353,7 @@ private:
 	void EnterCharacter(ImWchar aChar, bool aShift);
 	void Backspace();
 	void DeleteSelection();
+	void ReplaceRange(const Coordinates& aStart, const Coordinates& aEnd, const std::string& aText);
 	std::string GetWordUnderCursor() const;
 	std::string GetWordAt(const Coordinates& aCoords) const;
 	ImU32 GetGlyphColor(const Glyph& aGlyph) const;
@@ -361,6 +373,7 @@ private:
 	bool mReadOnly;
 	bool mWithinRender;
 	bool mScrollToCursor;
+	bool mFocusOnScroll;
 	bool mScrollToTop;
 	bool mTextChanged;
 	bool mColorizerEnabled;
@@ -386,6 +399,8 @@ private:
 	ImVec2 mCharAdvance;
 	Coordinates mInteractiveStart, mInteractiveEnd;
 	std::string mLineBuffer;
+	std::string mHighlightedSelection;
+	std::vector<TextRange> mHighlightedMatches;
 	uint64_t mStartTime;
 
 	float mLastClick;

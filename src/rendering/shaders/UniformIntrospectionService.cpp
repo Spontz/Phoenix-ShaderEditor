@@ -8,6 +8,8 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <sstream>
 
 namespace shadereditor {
@@ -173,6 +175,53 @@ UniformDefinition makeUniformDefinition(const std::string& type, const std::stri
     return uniform;
 }
 
+std::optional<UniformValue> literalInitializer(const std::string& type, std::string initializer) {
+    const auto equal = initializer.find('=');
+    if (equal == std::string::npos) {
+        return std::nullopt;
+    }
+    initializer.erase(0, equal + 1);
+    std::istringstream scalar(initializer);
+    if (type == "float") {
+        float value {};
+        if (scalar >> value && std::isfinite(value) && (scalar >> std::ws).eof()) return UniformValue {value};
+    } else if (type == "int") {
+        int value {};
+        if (scalar >> value && (scalar >> std::ws).eof()) return UniformValue {value};
+    } else if (type == "bool") {
+        std::string value;
+        if (scalar >> value && (scalar >> std::ws).eof()) {
+            if (value == "true") return UniformValue {true};
+            if (value == "false") return UniformValue {false};
+        }
+    } else if (type == "vec2" || type == "vec3" || type == "vec4") {
+        std::string constructor;
+        if (!std::getline(scalar >> std::ws, constructor, '(')) return std::nullopt;
+        const auto last = constructor.find_last_not_of(" \t\r\n");
+        if (last == std::string::npos) return std::nullopt;
+        constructor.erase(last + 1);
+        if (constructor != type) return std::nullopt;
+        std::string components;
+        if (!std::getline(scalar, components, ')') || !(scalar >> std::ws).eof()) return std::nullopt;
+        std::vector<float> values;
+        std::istringstream arguments(components);
+        std::string argument;
+        while (std::getline(arguments, argument, ',')) {
+            std::istringstream number(argument);
+            float value {};
+            if (!(number >> value) || !std::isfinite(value) || !(number >> std::ws).eof()) return std::nullopt;
+            values.push_back(value);
+        }
+        const std::size_t count = type == "vec2" ? 2 : (type == "vec3" ? 3 : 4);
+        if (values.size() == 1) values.resize(count, values.front());
+        if (values.size() != count) return std::nullopt;
+        if (type == "vec2") return UniformValue {glm::vec2(values[0], values[1])};
+        if (type == "vec3") return UniformValue {glm::vec3(values[0], values[1], values[2])};
+        return UniformValue {glm::vec4(values[0], values[1], values[2], values[3])};
+    }
+    return std::nullopt;
+}
+
 void collectUniforms(const std::string& source, std::vector<UniformDefinition>& uniforms) {
     std::istringstream input(withoutComments(source));
     std::string token;
@@ -182,8 +231,11 @@ void collectUniforms(const std::string& source, std::vector<UniformDefinition>& 
             std::string type;
             std::string name;
             input >> type >> name;
+            std::string initializer;
             if (!name.empty() && name.back() == ';') {
                 name.pop_back();
+            } else {
+                std::getline(input, initializer, ';');
             }
             // Strip an array suffix (e.g. "gBones[100]" -> "gBones") so array declarations like
             // Phoenix's "uniform mat4 gBones[100];" are matched by plain name/type comparisons.
@@ -203,6 +255,10 @@ void collectUniforms(const std::string& source, std::vector<UniformDefinition>& 
                 continue;
             }
             UniformDefinition uniform = makeUniformDefinition(type, name);
+            if (const auto value = literalInitializer(type, initializer)) {
+                uniform.defaultValue = *value;
+                uniform.currentValue = *value;
+            }
             if (isPhoenixAutoUniform(name, type)) {
                 // Auto-uniforms are computed by the engine every frame, so the Uniforms panel
                 // must never let the user edit them directly (FR-012).

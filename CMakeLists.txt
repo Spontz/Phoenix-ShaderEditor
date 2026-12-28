@@ -104,7 +104,7 @@ add_dependencies(shader_editor_core shader_editor_version_header)
 target_include_directories(shader_editor_core PUBLIC src third_party ${STB_IMAGE_INCLUDE_DIR} "${SHADEREDITOR_VERSION_HEADER_DIR}")
 target_link_libraries(shader_editor_core PUBLIC glfw imgui::imgui glad::glad glm::glm opengl32 assimp::assimp)
 if(WIN32)
-    target_link_libraries(shader_editor_core PUBLIC comdlg32)
+    target_link_libraries(shader_editor_core PUBLIC comdlg32 ole32 shell32 uuid)
 endif()
 
 if(WIN32)

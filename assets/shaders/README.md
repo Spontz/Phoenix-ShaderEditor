@@ -35,7 +35,50 @@ material Assimp ni de bones.
 |---|---|
 | `toon_material.glsl` | Cel shading: bandas discretas de iluminación (`toonBands`) sobre el mismo pipeline de datos (bones + mapas) que `mega_material.glsl`. |
 | `rim_lighting_material.glsl` | Realce de silueta tipo Fresnel (`rimColor`/`rimPower`) sobre el mismo pipeline de datos. |
+| `hatching_material.glsl` | Dibujo a lápiz: trazos irregulares con presión y grano de grafito, cuatro capas según la sombra, contornos suaves y papel cálido. Soporta animación por bones y nodos. El rayado se dibuja en coordenadas de pantalla como sobre una hoja, sin depender de UVs ni del tamaño del modelo. |
+| `noise_distortion_material.glsl` | Distorsión y erosión por ruido fractal 3D animado: deforma la geometría, distorsiona UVs y abre huecos irregulares. Bones/nodos, materiales PBR o clásicos y mapas diffuse, normal, height, metallic/roughness, specular y emissive. |
 | `legacy/pbr_animation_artistic.glsl` | Variante artística previa de PBR; conservada como referencia, sin fusionar con los shaders estilizados nuevos. |
+
+### Hatching
+
+Abre `hatching_material.glsl` y un modelo como `assets/models/Fox/Fox.glb`.
+Selecciona una animación del modelo y pulsa **Play**; también funciona con modelos
+estáticos y primitivas. En **Uniforms**, ajusta `hatchScale` (separación en
+píxeles: menor valor produce más trazos), `hatchWidth` (grosor), `hatchStrength`
+(intensidad), `strokeRoughness` (irregularidad), `paperGrain`, `outlineStrength`
+y `outlineWidth`. `inkColor` y `paperColor` controlan el lápiz y el papel.
+`materialTint` vale 0 por defecto para evitar que las texturas oculten el dibujo;
+1 recupera el tinte del material. El rayado aumenta en las zonas que no miran
+hacia `lightPosition`, sin ruido animado que provoque parpadeo.
+
+El shader afecta solo a las superficies: para integrar el fondo, configura el
+color del Render a `(1.0, 0.88, 0.74)`. No es un postproceso: no dibuja trazos
+en el fondo ni detecta aristas entre objetos o sombras proyectadas. Los contornos
+se aproximan con la normal y la dirección de cámara.
+
+### Distorsión por ruido
+
+Abre `noise_distortion_material.glsl` con una esfera o un modelo texturizado
+(por ejemplo Fox) y pulsa **Play**. El uniform automático `t` anima el ruido;
+la animación del modelo funciona independientemente al seleccionar su clip.
+
+- `distortionAmplitude`: desplazamiento en unidades del modelo; 0 lo desactiva.
+- `noiseScale`: frecuencia espacial. Para modelos grandes como Fox, reduce este
+  valor (por ejemplo 0.03) y aumenta la amplitud si buscas deformación visible.
+- `noiseSpeed` y `noiseOffset`: velocidad y posición del campo de ruido.
+- `dissolveAmount`: 0 conserva toda la superficie; 1 la elimina por completo.
+  Prueba 0.4–0.6 para bordes fragmentados como en la referencia.
+- `edgeWidth`, `edgeColor`, `edgeStrength`: borde de las zonas erosionadas.
+- `uvDistortion`: distorsión de todos los mapas del material; 0 mantiene sus UVs.
+
+El ruido se evalúa en el espacio de reposo del modelo y sigue su skinning.
+Los huecos dejan ver el fondo u otra geometría, sin escribir profundidad.
+No es refracción ni un postproceso que distorsione el fondo: la imagen de
+referencia incluye una pared detrás que debe existir en la escena. El editor
+muestra un único modelo y un fondo de color. El desplazamiento necesita
+geometría subdividida; la erosión se calcula por píxel y no requiere teselación.
+Los bounds de cámara siguen siendo los del modelo original: una amplitud muy
+grande puede necesitar ajustar el encuadre.
 
 ## Notas de alcance futuro (no implementado)
 

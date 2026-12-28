@@ -14,18 +14,22 @@
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
+#include <imgui_stdlib.h>
 
 #ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commdlg.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 #endif
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cfloat>
+#include <cwchar>
 #include <fstream>
 #include <cmath>
 #include <filesystem>
@@ -138,21 +142,72 @@ std::optional<bool> parseBoolSetting(std::string_view text) {
 std::optional<std::filesystem::path> openFileDialog(
     const wchar_t* title,
     const wchar_t* filter,
-    const std::filesystem::path& initialDirectory) {
-    std::vector<wchar_t> pathBuffer(32768, L'\0');
-    OPENFILENAMEW dialog {};
-    dialog.lStructSize = sizeof(dialog);
-    dialog.lpstrTitle = title;
-    dialog.lpstrFilter = filter;
-    dialog.lpstrFile = pathBuffer.data();
-    dialog.nMaxFile = static_cast<DWORD>(pathBuffer.size());
-    const std::wstring initialDirectoryString = initialDirectory.wstring();
-    dialog.lpstrInitialDir = initialDirectoryString.c_str();
-    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    if (!GetOpenFileNameW(&dialog)) {
+    const std::filesystem::path& initialDirectory,
+    DiagnosticsState& diagnostics) {
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) {
+        diagnostics.addError("Could not initialize native file dialog: " + std::to_string(initialized));
         return std::nullopt;
     }
-    return std::filesystem::path(pathBuffer.data());
+    struct ComGuard {
+        bool uninitialize;
+        ~ComGuard() { if (uninitialize) CoUninitialize(); }
+    } guard {SUCCEEDED(initialized)};
+    const auto check = [&](HRESULT result, const char* operation) {
+        if (FAILED(result)) {
+            diagnostics.addError(std::string(operation) + ": " + std::to_string(result));
+            return false;
+        }
+        return true;
+    };
+    Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+    if (!check(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                               IID_PPV_ARGS(dialog.GetAddressOf())), "Could not create native file dialog")) {
+        return std::nullopt;
+    }
+    std::vector<COMDLG_FILTERSPEC> filters;
+    for (const wchar_t* entry = filter; *entry != L'\0';) {
+        const wchar_t* name = entry;
+        entry += std::wcslen(entry) + 1;
+        const wchar_t* pattern = entry;
+        entry += std::wcslen(entry) + 1;
+        filters.push_back({name, pattern});
+    }
+    FILEOPENDIALOGOPTIONS options {};
+    if (!check(dialog->GetOptions(&options), "Could not read file dialog options") ||
+        !check(dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM |
+                                  FOS_NOCHANGEDIR), "Could not set file dialog options") ||
+        !check(dialog->SetTitle(title), "Could not set file dialog title") ||
+        !check(dialog->SetFileTypes(static_cast<UINT>(filters.size()), filters.data()),
+               "Could not set file dialog filters")) {
+        return std::nullopt;
+    }
+    Microsoft::WRL::ComPtr<IShellItem> folder;
+    if (!check(SHCreateItemFromParsingName(initialDirectory.c_str(), nullptr,
+                                          IID_PPV_ARGS(folder.GetAddressOf())),
+               "Could not resolve file dialog directory") ||
+        !check(dialog->SetFolder(folder.Get()), "Could not set file dialog directory")) {
+        return std::nullopt;
+    }
+    const HRESULT shown = dialog->Show(nullptr);
+    if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        return std::nullopt;
+    }
+    if (!check(shown, "Could not show native file dialog")) {
+        return std::nullopt;
+    }
+    Microsoft::WRL::ComPtr<IShellItem> selected;
+    if (!check(dialog->GetResult(selected.GetAddressOf()), "Could not read file dialog selection")) {
+        return std::nullopt;
+    }
+    PWSTR selectedPath = nullptr;
+    if (!check(selected->GetDisplayName(SIGDN_FILESYSPATH, &selectedPath),
+               "Could not read selected file path")) {
+        return std::nullopt;
+    }
+    const std::filesystem::path path(selectedPath);
+    CoTaskMemFree(selectedPath);
+    return path;
 }
 
 // "Save As" needs a native save dialog (as opposed to the open dialog above), which lets the
@@ -404,11 +459,13 @@ bool Application::openShaderFromDialog() {
     const auto selected = openFileDialog(
         L"Open Shader",
         L"GLSL Shader (*.glsl)\0*.glsl\0All Files (*.*)\0*.*\0",
-        executableDirectory());
+        shaderDialogDirectory_.empty() ? executableDirectory() : shaderDialogDirectory_,
+        diagnostics_);
     if (!selected) {
         return false;
     }
 
+    shaderDialogDirectory_ = selected->parent_path();
     return workspace_.openShader(*selected);
 #else
     diagnostics_.addError("Native file dialogs are only implemented for Windows in this build.");
@@ -451,11 +508,13 @@ bool Application::openModelFromDialog() {
     const auto selected = openFileDialog(
         L"Open 3D Model",
         L"3D Models (*.glb;*.gltf;*.fbx;*.obj;*.dae)\0*.glb;*.gltf;*.fbx;*.obj;*.dae\0All Files (*.*)\0*.*\0",
-        executableDirectory());
+        modelDialogDirectory_.empty() ? executableDirectory() : modelDialogDirectory_,
+        diagnostics_);
     if (!selected) {
         return false;
     }
 
+    modelDialogDirectory_ = selected->parent_path();
     return workspace_.openModel(*selected);
 #else
     diagnostics_.addError("Native file dialogs are only implemented for Windows in this build.");
@@ -468,7 +527,8 @@ bool Application::openImageForUniform(const std::string& uniformName) {
     const auto selected = openFileDialog(
         L"Open Image",
         L"Images (*.png;*.jpg;*.jpeg;*.bmp;*.tga)\0*.png;*.jpg;*.jpeg;*.bmp;*.tga\0All Files (*.*)\0*.*\0",
-        executableDirectory());
+        executableDirectory(),
+        diagnostics_);
     if (!selected) {
         return false;
     }
@@ -561,6 +621,24 @@ void Application::drawShaderEditorWindow() {
     const auto& document = editorState.document();
     std::string source = document.source;
     if (ImGui::Begin("Shader Editor", &showShaderEditor_)) {
+        const auto openSearch = [&](bool replace) {
+            showSearch_ = true;
+            showReplace_ = replace;
+            focusSearch_ = true;
+            searchStatus_.clear();
+            const std::string selection = shaderEditor_.GetSelectedText();
+            if (!selection.empty() && selection.find('\n') == std::string::npos) {
+                searchText_ = selection;
+            }
+        };
+        const bool editorFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if (editorFocused && ImGui::IsKeyDown(ImGuiMod_Ctrl)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+                openSearch(false);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_H, false)) {
+                openSearch(true);
+            }
+        }
         const std::string shaderName = document.shaderPath.has_value()
             ? document.shaderPath->string()
             : std::string("Untitled shader");
@@ -581,17 +659,88 @@ void Application::drawShaderEditorWindow() {
             shaderEditorPanel_.pressUpdateButton();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Format Shader")) {
-            source = formatShaderSource(source);
-            editorState.updateSource(source);
+        const bool formatRequested = ImGui::Button("Format Shader");
+        ImGui::SameLine();
+        if (ImGui::Button("Search")) {
+            openSearch(false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Search and Replace")) {
+            openSearch(true);
         }
 
         shaderEditorPanel_.synchronizeText(shaderEditor_, source);
+        if (formatRequested) {
+            shaderEditor_.ReplaceAllText(formatShaderSource(source));
+        }
+
+        const auto findMatch = [&](bool backwards) {
+            searchStatus_ = shaderEditor_.FindNext(searchText_, backwards) ? "" : "No matches";
+        };
+        if (editorFocused && !searchText_.empty() && ImGui::IsKeyPressed(ImGuiKey_F3, false)) {
+            findMatch(ImGui::GetIO().KeyShift);
+        }
+        if (showSearch_) {
+            if (focusSearch_) {
+                ImGui::SetKeyboardFocusHere();
+                focusSearch_ = false;
+            }
+            ImGui::SetNextItemWidth(220.0F);
+            const bool findOnEnter = ImGui::InputText("Find", &searchText_, ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::IsItemEdited()) {
+                searchStatus_.clear();
+            }
+            if (findOnEnter && !searchText_.empty()) {
+                findMatch(ImGui::GetIO().KeyShift);
+                focusSearch_ = true;
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(searchText_.empty());
+            if (ImGui::Button("Previous")) {
+                findMatch(true);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Next")) {
+                findMatch(false);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Close")) {
+                showSearch_ = false;
+            }
+
+            if (showReplace_) {
+                ImGui::SetNextItemWidth(220.0F);
+                ImGui::InputText("Replace with", &replaceText_);
+                ImGui::SameLine();
+                ImGui::BeginDisabled(searchText_.empty());
+                if (ImGui::Button("Replace one")) {
+                    if (shaderEditor_.ReplaceNext(searchText_, replaceText_)) {
+                        searchStatus_ = "Replaced 1";
+                    } else {
+                        searchStatus_ = shaderEditor_.FindMatches(searchText_).empty() ? "No matches" : "No changes";
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Replace all")) {
+                    const size_t count = shaderEditor_.ReplaceAll(searchText_, replaceText_);
+                    searchStatus_ = count > 0 ? "Replaced " + std::to_string(count)
+                                              : (shaderEditor_.FindMatches(searchText_).empty() ? "No matches" : "No changes");
+                }
+                ImGui::EndDisabled();
+            }
+            if (!searchStatus_.empty()) {
+                ImGui::TextUnformatted(searchStatus_.c_str());
+            }
+        }
         ImVec2 editorSize = ImGui::GetContentRegionAvail();
         editorSize.y = std::max(1.0F, editorSize.y);
         shaderEditor_.SetFontScale(editorTextScale_);
         shaderEditor_.Render("##phoenix-source", editorSize, true);
         shaderEditorPanel_.applyTextChanges(shaderEditor_);
+        if (searchStatus_ == "No matches" && editorState.document().source != source) {
+            searchStatus_.clear();
+        }
     }
     ImGui::End();
 }

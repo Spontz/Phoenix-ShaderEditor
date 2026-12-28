@@ -31,6 +31,7 @@ TextEditor::TextEditor()
 	, mReadOnly(false)
 	, mWithinRender(false)
 	, mScrollToCursor(false)
+	, mFocusOnScroll(true)
 	, mScrollToTop(false)
 	, mTextChanged(false)
 	, mColorizerEnabled(true)
@@ -294,10 +295,11 @@ int TextEditor::InsertTextAt(Coordinates& /* inout */ aWhere, const char * aValu
 		else
 		{
 			auto& line = mLines[aWhere.mLine];
+			const bool isTab = *aValue == '\t';
 			auto d = UTF8CharLength(*aValue);
 			while (d-- > 0 && *aValue != '\0')
 				line.insert(line.begin() + cindex++, Glyph(*aValue++, PaletteIndex::Default));
-			++aWhere.mColumn;
+			aWhere.mColumn = isTab ? (aWhere.mColumn / mTabSize) * mTabSize + mTabSize : aWhere.mColumn + 1;
 		}
 
 		mTextChanged = true;
@@ -717,6 +719,8 @@ void TextEditor::HandleKeyboardInputs()
 			Undo();
 		else if (!IsReadOnly() && ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_Y))
 			Redo();
+		else if (!IsReadOnly() && ctrl && shift && !alt && ImGui::IsKeyPressed(ImGuiKey_Z))
+			Redo();
 		else if (!ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_UpArrow))
 			MoveUp(1, shift);
 		else if (!ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_DownArrow))
@@ -904,6 +908,55 @@ void TextEditor::Render()
 			auto columnNo = 0;
 			Coordinates lineStartCoord(lineNo, 0);
 			Coordinates lineEndCoord(lineNo, GetLineMaxColumn(lineNo));
+
+			// Highlight identical occurrences behind the active selection and syntax-colored text.
+			size_t highlightIndex = 0;
+			int highlightColumn = 0;
+			float highlightDistance = 0.0f;
+			const auto highlightX = [&](int targetColumn) {
+				while (highlightIndex < line.size() && highlightColumn < targetColumn)
+				{
+					if (line[highlightIndex].mChar == '\t')
+					{
+						highlightDistance = (1.0f + std::floor((1.0f + highlightDistance) /
+							(float(mTabSize) * spaceSize))) * (float(mTabSize) * spaceSize);
+						highlightColumn = (highlightColumn / mTabSize) * mTabSize + mTabSize;
+						++highlightIndex;
+					}
+					else
+					{
+						char glyph[7] = {};
+						int length = UTF8CharLength(line[highlightIndex].mChar);
+						int i = 0;
+						while (i < 6 && length-- > 0 && highlightIndex < line.size())
+							glyph[i++] = line[highlightIndex++].mChar;
+						highlightDistance += ImGui::GetFont()->CalcTextSizeA(
+							ImGui::GetFontSize(), FLT_MAX, -1.0f, glyph).x;
+						++highlightColumn;
+					}
+				}
+				return highlightDistance;
+			};
+			auto match = std::lower_bound(mHighlightedMatches.begin(), mHighlightedMatches.end(), lineNo,
+				[](const TextRange& range, int line) { return range.end.mLine < line; });
+			for (; match != mHighlightedMatches.end() && match->start.mLine <= lineNo; ++match)
+			{
+				if (match->start == mState.mSelectionStart && match->end == mState.mSelectionEnd)
+					continue;
+				const auto start = match->start > lineStartCoord ? match->start : lineStartCoord;
+				const auto end = match->end < lineEndCoord ? match->end : lineEndCoord;
+				const bool includesNewline = match->end.mLine > lineNo;
+				if (start < end || includesNewline)
+				{
+					const float x1 = highlightX(start.mColumn);
+					if (textScreenPos.x + x1 > ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
+						break;
+					const float x2 = highlightX(end.mColumn) + (includesNewline ? mCharAdvance.x : 0.0f);
+					drawList->AddRectFilled(ImVec2(textScreenPos.x + x1, textScreenPos.y),
+						ImVec2(textScreenPos.x + x2, textScreenPos.y + mCharAdvance.y),
+						ImGui::GetColorU32(ImVec4(1.0f, 0.65f, 0.1f, 0.35f)));
+				}
+			}
 
 			// Draw selection for the current line
 			float sstart = -1.0f;
@@ -1113,14 +1166,17 @@ void TextEditor::Render()
 	if (mScrollToCursor)
 	{
 		EnsureCursorVisible();
-		ImGui::SetWindowFocus();
+		if (mFocusOnScroll)
+			ImGui::SetWindowFocus();
 		mScrollToCursor = false;
 	}
+	mFocusOnScroll = true;
 }
 
 void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 {
 	mWithinRender = true;
+	const bool previouslyChanged = mTextChanged;
 	mTextChanged = false;
 	mCursorPositionChanged = false;
 
@@ -1140,6 +1196,13 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 
 	if (mHandleMouseInputs)
 		HandleMouseInputs();
+
+	const std::string selected = GetSelectedText();
+	if (previouslyChanged || mTextChanged || selected != mHighlightedSelection)
+	{
+		mHighlightedSelection = selected;
+		mHighlightedMatches = FindMatches(selected);
+	}
 
 	ColorizeInternal();
 	Render();
@@ -1176,6 +1239,9 @@ void TextEditor::SetText(const std::string & aText)
 
 	mTextChanged = true;
 	mScrollToTop = true;
+	mScrollToCursor = false;
+	mState = EditorState {};
+	mInteractiveStart = mInteractiveEnd = Coordinates();
 
 	mUndoBuffer.clear();
 	mUndoIndex = 0;
@@ -1207,6 +1273,9 @@ void TextEditor::SetTextLines(const std::vector<std::string> & aLines)
 
 	mTextChanged = true;
 	mScrollToTop = true;
+	mScrollToCursor = false;
+	mState = EditorState {};
+	mInteractiveStart = mInteractiveEnd = Coordinates();
 
 	mUndoBuffer.clear();
 	mUndoIndex = 0;
@@ -1461,7 +1530,7 @@ void TextEditor::SetSelection(const Coordinates & aStart, const Coordinates & aE
 
 void TextEditor::SetTabSize(int aValue)
 {
-	mTabSize = std::max(0, std::min(32, aValue));
+	mTabSize = std::max(1, std::min(32, aValue));
 }
 
 void TextEditor::InsertText(const std::string & aValue)
@@ -1483,6 +1552,143 @@ void TextEditor::InsertText(const char * aValue)
 	SetSelection(pos, pos);
 	SetCursorPosition(pos);
 	Colorize(start.mLine - 1, totalLines + 2);
+}
+
+std::vector<TextEditor::TextRange> TextEditor::FindMatches(const std::string& aText) const
+{
+	std::vector<TextRange> matches;
+	if (aText.empty())
+		return matches;
+
+	const std::string text = GetText();
+
+	size_t scanned = 0;
+	int line = 0;
+	int column = 0;
+	const auto coordinatesAt = [&](size_t offset) {
+		while (scanned < offset)
+		{
+			const unsigned char character = static_cast<unsigned char>(text[scanned]);
+			if (character == '\n')
+			{
+				++line;
+				column = 0;
+			}
+			else if (character == '\t')
+				column = (column / mTabSize) * mTabSize + mTabSize;
+			else if ((character & 0xC0) != 0x80)
+				++column;
+			++scanned;
+		}
+		return Coordinates(line, column);
+	};
+
+	size_t position = 0;
+	while ((position = text.find(aText, position)) != std::string::npos)
+	{
+		const Coordinates start = coordinatesAt(position);
+		const Coordinates end = coordinatesAt(position + aText.size());
+		matches.push_back({start, end});
+		position += aText.size();
+	}
+	return matches;
+}
+
+bool TextEditor::FindNext(const std::string& aText, bool aBackwards)
+{
+	const auto matches = FindMatches(aText);
+	if (matches.empty())
+		return false;
+
+	const Coordinates anchor = HasSelection()
+		? (aBackwards ? mState.mSelectionStart : mState.mSelectionEnd)
+		: GetActualCursorCoordinates();
+	size_t index = aBackwards ? matches.size() - 1 : 0;
+	if (aBackwards)
+	{
+		for (size_t i = matches.size(); i > 0; --i)
+			if (matches[i - 1].end <= anchor) { index = i - 1; break; }
+	}
+	else
+	{
+		for (size_t i = 0; i < matches.size(); ++i)
+			if (matches[i].start >= anchor) { index = i; break; }
+	}
+	SetCursorPosition(matches[index].end);
+	mScrollToCursor = true;
+	mFocusOnScroll = false;
+	SetSelection(matches[index].start, matches[index].end);
+	mInteractiveStart = matches[index].start;
+	mInteractiveEnd = matches[index].end;
+	return true;
+}
+
+void TextEditor::ReplaceRange(const Coordinates& aStart, const Coordinates& aEnd, const std::string& aText)
+{
+	if (mReadOnly)
+		return;
+	const Coordinates start = SanitizeCoordinates(aStart);
+	const Coordinates end = SanitizeCoordinates(aEnd);
+	const std::string removed = GetText(start, end);
+	if (removed == aText)
+		return;
+
+	UndoRecord undo;
+	undo.mBefore = mState;
+	undo.mRemoved = removed;
+	undo.mRemovedStart = start;
+	undo.mRemovedEnd = end;
+	undo.mAdded = aText;
+	undo.mAddedStart = start;
+	DeleteRange(start, end);
+	SetSelection(start, start);
+	SetCursorPosition(start);
+	InsertText(aText);
+	undo.mAddedEnd = GetActualCursorCoordinates();
+	undo.mAfter = mState;
+	mInteractiveStart = mInteractiveEnd = undo.mAddedEnd;
+	mFocusOnScroll = false;
+	AddUndo(undo);
+}
+
+bool TextEditor::ReplaceNext(const std::string& aText, const std::string& aReplacement)
+{
+	if (mReadOnly || aText.empty() || aText == aReplacement)
+		return false;
+	if (GetSelectedText() != aText && !FindNext(aText))
+		return false;
+	ReplaceRange(mState.mSelectionStart, mState.mSelectionEnd, aReplacement);
+	return true;
+}
+
+size_t TextEditor::ReplaceAll(const std::string& aText, const std::string& aReplacement)
+{
+	if (mReadOnly || aText.empty() || aText == aReplacement)
+		return 0;
+	const std::string text = GetText();
+	std::string result;
+	size_t count = 0;
+	size_t start = 0;
+	size_t position = 0;
+	while ((position = text.find(aText, start)) != std::string::npos)
+	{
+		result.append(text, start, position - start);
+		result += aReplacement;
+		start = position + aText.size();
+		++count;
+	}
+	if (count > 0)
+	{
+		result.append(text, start, std::string::npos);
+		ReplaceAllText(result);
+	}
+	return count;
+}
+
+void TextEditor::ReplaceAllText(const std::string& aText)
+{
+	const int lastLine = static_cast<int>(mLines.size()) - 1;
+	ReplaceRange(Coordinates(), Coordinates(lastLine, GetLineMaxColumn(lastLine)), aText);
 }
 
 void TextEditor::DeleteSelection()
@@ -2093,7 +2299,8 @@ const TextEditor::Palette & TextEditor::GetRetroBluePalette()
 
 std::string TextEditor::GetText() const
 {
-	return GetText(Coordinates(), Coordinates((int)mLines.size(), 0));
+	const int lastLine = static_cast<int>(mLines.size()) - 1;
+	return GetText(Coordinates(), Coordinates(lastLine, GetLineMaxColumn(lastLine)));
 }
 
 std::vector<std::string> TextEditor::GetTextLines() const
@@ -2498,6 +2705,8 @@ void TextEditor::UndoRecord::Undo(TextEditor * aEditor)
 	}
 
 	aEditor->mState = mBefore;
+	aEditor->mInteractiveStart = mBefore.mSelectionStart;
+	aEditor->mInteractiveEnd = mBefore.mSelectionEnd;
 	aEditor->EnsureCursorVisible();
 
 }
@@ -2518,6 +2727,8 @@ void TextEditor::UndoRecord::Redo(TextEditor * aEditor)
 	}
 
 	aEditor->mState = mAfter;
+	aEditor->mInteractiveStart = mAfter.mSelectionStart;
+	aEditor->mInteractiveEnd = mAfter.mSelectionEnd;
 	aEditor->EnsureCursorVisible();
 }
 
