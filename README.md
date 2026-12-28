@@ -49,15 +49,19 @@ The shader and model open dialogs each remember their own last selected folder
 during the application session. Opening one does not change the other's folder;
 cancelling keeps the previous folder. Initially, both use the executable folder.
 
-  ### Finding and replacing text
+### Finding and replacing text
 
-  Use **Search** or `Ctrl+F` in the Shader Editor to find literal,
-  case-sensitive text. **Next** and **Previous** wrap around the document;
-  `Enter`/`Shift+Enter` in the Find field and `F3`/`Shift+F3` also navigate.
-  **Search and Replace** or `Ctrl+H` adds **Replace one** and **Replace all**.
-  An empty replacement removes the matches, and one undo reverses Replace all.
-  Selecting text highlights its other identical occurrences without modifying it.
-  Search fields are single-line, while selected text can span lines.
+Use **Search** or `Ctrl+F` in the Shader Editor to find literal,
+case-sensitive text. **Next** and **Previous** wrap around the document;
+`Enter`/`Shift+Enter` in the Find field and `F3`/`Shift+F3` also navigate.
+**Search and Replace** or `Ctrl+H` adds **Replace one** and **Replace all**.
+An empty replacement removes the matches, and one undo reverses Replace all.
+Selecting text highlights its other identical occurrences without modifying it.
+Search fields are single-line, while selected text can span lines. Use `Ctrl+Z`
+to undo and `Ctrl+Y` or `Ctrl+Shift+Z` to redo edits, replacements and formatting
+when the editor has focus. Opening another document clears its undo history.
+See the [archived specification](specs/archive/010-editor-search-replace/spec.md)
+for requirements and verification limitations.
 
 ### Engine-provided uniforms
 

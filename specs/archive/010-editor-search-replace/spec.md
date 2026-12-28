@@ -2,7 +2,8 @@
 
 **Feature**: `010-editor-search-replace`  
 **Created**: 2026-12-24  
-**Status**: Implemented
+**Status**: Closed — implemented, with manual UI verification outstanding  
+**Closed**: 2026-12-28
 
 ## User stories
 
@@ -45,3 +46,4 @@ highlight rendering and simulated undo/redo shortcuts. Automated tests also
 cover matching, navigation, replacements and history. Interactive manual
 verification of the search bar, scrolling and focus remains outstanding.
 Other supported desktop platforms require their own build verification.
+Closure does not imply these outstanding checks were performed.

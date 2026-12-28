@@ -26,4 +26,6 @@
 
 Windows Debug and Release builds and CTest pass, including the optional
 OpenGL-backed rendering and keyboard tests. Interactive manual verification
-of search-bar focus and scrolling remains outstanding.
+of search-bar focus and scrolling remains outstanding, as does build
+verification on other desktop platforms. The specification is closed with
+these limitations recorded.
