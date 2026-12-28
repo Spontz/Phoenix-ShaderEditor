@@ -245,12 +245,14 @@ std::optional<std::filesystem::path> saveFileDialog(
 Application::Application()
     : workspace_(diagnostics_),
       shaderEditorPanel_(workspace_),
+      postEditorPanel_(workspace_),
       renderViewPanel_(workspace_),
       uniformsPanel_(workspace_),
       diagnosticsPanel_(diagnostics_),
       shaderErrorsPanel_(diagnostics_),
       modelInfoPanel_(workspace_) {
     shaderEditor_.SetLanguageDefinition(TextEditor::LanguageDefinition::GLSL());
+    postEditor_.SetLanguageDefinition(TextEditor::LanguageDefinition::GLSL());
 }
 
 bool Application::initialize() {
@@ -279,10 +281,13 @@ bool Application::initialize() {
 
     registerPanels();
     const std::filesystem::path runtimeAssetsDirectory = executableDirectory() / "assets" / "shaders";
-    exampleShaderPath_ = runtimeAssetsDirectory / "basic.glsl";
-    pixelLightingShaderPath_ = runtimeAssetsDirectory / "pixel_lighting.glsl";
+    exampleShaderPath_ = runtimeAssetsDirectory / "model_basic.glsl";
+    pixelLightingShaderPath_ = runtimeAssetsDirectory / "model_pixel_lighting.glsl";
     diagnostics_.addInfo("Runtime assets directory: " + runtimeAssetsDirectory.string());
     loadExampleShaders();
+    if (!workspace_.openPostProcessShader(runtimeAssetsDirectory / "post" / "post_passthrough.glsl")) {
+        diagnostics_.addError("Could not load the default post-processing shader.");
+    }
     diagnostics_.addInfo("Application initialized.");
     return true;
 }
@@ -315,6 +320,7 @@ int Application::run() {
 
 void Application::shutdown() {
     saveApplicationSettings();
+    workspace_.releaseOpenGlResources();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -456,16 +462,17 @@ bool Application::loadExampleShaders() {
 
 bool Application::openShaderFromDialog() {
 #ifdef _WIN32
+    auto& dialogDirectory = workspace_.editingPostProcess() ? postShaderDialogDirectory_ : shaderDialogDirectory_;
     const auto selected = openFileDialog(
-        L"Open Shader",
+        workspace_.editingPostProcess() ? L"Open Post-processing Shader" : L"Open Material Shader",
         L"GLSL Shader (*.glsl)\0*.glsl\0All Files (*.*)\0*.*\0",
-        shaderDialogDirectory_.empty() ? executableDirectory() : shaderDialogDirectory_,
+        dialogDirectory.empty() ? executableDirectory() : dialogDirectory,
         diagnostics_);
     if (!selected) {
         return false;
     }
 
-    shaderDialogDirectory_ = selected->parent_path();
+    dialogDirectory = selected->parent_path();
     return workspace_.openShader(*selected);
 #else
     diagnostics_.addError("Native file dialogs are only implemented for Windows in this build.");
@@ -617,16 +624,33 @@ void Application::drawShaderEditorWindow() {
         return;
     }
 
-    auto& editorState = workspace_.editorState();
-    const auto& document = editorState.document();
-    std::string source = document.source;
     if (ImGui::Begin("Shader Editor", &showShaderEditor_)) {
+        if (ImGui::BeginTabBar("shader-types")) {
+            const auto materialFlags = workspace_.materialEditorState().document().isDirty
+                ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
+            const auto postFlags = workspace_.postEditorState().document().isDirty
+                ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
+            if (ImGui::BeginTabItem("Material", nullptr, materialFlags)) {
+                workspace_.setEditingPostProcess(false);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Post-processing", nullptr, postFlags)) {
+                workspace_.setEditingPostProcess(true);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        auto& currentState = workspace_.editorState();
+        const auto& currentDocument = currentState.document();
+        const std::string source = currentDocument.source;
+        TextEditor& currentEditor = workspace_.editingPostProcess() ? postEditor_ : shaderEditor_;
+        ShaderEditorPanel& currentPanel = workspace_.editingPostProcess() ? postEditorPanel_ : shaderEditorPanel_;
         const auto openSearch = [&](bool replace) {
             showSearch_ = true;
             showReplace_ = replace;
             focusSearch_ = true;
             searchStatus_.clear();
-            const std::string selection = shaderEditor_.GetSelectedText();
+            const std::string selection = currentEditor.GetSelectedText();
             if (!selection.empty() && selection.find('\n') == std::string::npos) {
                 searchText_ = selection;
             }
@@ -639,10 +663,10 @@ void Application::drawShaderEditorWindow() {
                 openSearch(true);
             }
         }
-        const std::string shaderName = document.shaderPath.has_value()
-            ? document.shaderPath->string()
+        const std::string shaderName = currentDocument.shaderPath.has_value()
+            ? currentDocument.shaderPath->string()
             : std::string("Untitled shader");
-        ImGui::TextUnformatted(document.isDirty ? (shaderName + " [*]").c_str() : shaderName.c_str());
+        ImGui::TextUnformatted(currentDocument.isDirty ? (shaderName + " [*]").c_str() : shaderName.c_str());
         if (ImGui::Button("Open .glsl")) {
             openShaderFromDialog();
         }
@@ -656,7 +680,7 @@ void Application::drawShaderEditorWindow() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Update Shader")) {
-            shaderEditorPanel_.pressUpdateButton();
+            currentPanel.pressUpdateButton();
         }
         ImGui::SameLine();
         const bool formatRequested = ImGui::Button("Format Shader");
@@ -669,13 +693,13 @@ void Application::drawShaderEditorWindow() {
             openSearch(true);
         }
 
-        shaderEditorPanel_.synchronizeText(shaderEditor_, source);
+        currentPanel.synchronizeText(currentEditor, source);
         if (formatRequested) {
-            shaderEditor_.ReplaceAllText(formatShaderSource(source));
+            currentEditor.ReplaceAllText(formatShaderSource(source));
         }
 
         const auto findMatch = [&](bool backwards) {
-            searchStatus_ = shaderEditor_.FindNext(searchText_, backwards) ? "" : "No matches";
+            searchStatus_ = currentEditor.FindNext(searchText_, backwards) ? "" : "No matches";
         };
         if (editorFocused && !searchText_.empty() && ImGui::IsKeyPressed(ImGuiKey_F3, false)) {
             findMatch(ImGui::GetIO().KeyShift);
@@ -715,17 +739,17 @@ void Application::drawShaderEditorWindow() {
                 ImGui::SameLine();
                 ImGui::BeginDisabled(searchText_.empty());
                 if (ImGui::Button("Replace one")) {
-                    if (shaderEditor_.ReplaceNext(searchText_, replaceText_)) {
+                    if (currentEditor.ReplaceNext(searchText_, replaceText_)) {
                         searchStatus_ = "Replaced 1";
                     } else {
-                        searchStatus_ = shaderEditor_.FindMatches(searchText_).empty() ? "No matches" : "No changes";
+                        searchStatus_ = currentEditor.FindMatches(searchText_).empty() ? "No matches" : "No changes";
                     }
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Replace all")) {
-                    const size_t count = shaderEditor_.ReplaceAll(searchText_, replaceText_);
+                    const size_t count = currentEditor.ReplaceAll(searchText_, replaceText_);
                     searchStatus_ = count > 0 ? "Replaced " + std::to_string(count)
-                                              : (shaderEditor_.FindMatches(searchText_).empty() ? "No matches" : "No changes");
+                                              : (currentEditor.FindMatches(searchText_).empty() ? "No matches" : "No changes");
                 }
                 ImGui::EndDisabled();
             }
@@ -735,10 +759,10 @@ void Application::drawShaderEditorWindow() {
         }
         ImVec2 editorSize = ImGui::GetContentRegionAvail();
         editorSize.y = std::max(1.0F, editorSize.y);
-        shaderEditor_.SetFontScale(editorTextScale_);
-        shaderEditor_.Render("##phoenix-source", editorSize, true);
-        shaderEditorPanel_.applyTextChanges(shaderEditor_);
-        if (searchStatus_ == "No matches" && editorState.document().source != source) {
+        currentEditor.SetFontScale(editorTextScale_);
+        currentEditor.Render("##phoenix-source", editorSize, true);
+        currentPanel.applyTextChanges(currentEditor);
+        if (searchStatus_ == "No matches" && currentState.document().source != source) {
             searchStatus_.clear();
         }
     }
@@ -887,6 +911,9 @@ void Application::drawRenderViewWindow() {
         const int previewHeight = std::max(180, static_cast<int>(available.y - ImGui::GetTextLineHeightWithSpacing() * 2.0F));
         // The renderer draws to an offscreen OpenGL texture that is then embedded into ImGui.
         const auto& session = renderViewPanel_.renderPreview(previewWidth, previewHeight);
+        if (session.frameStatus == FrameStatus::Error) {
+            ImGui::TextWrapped("Render error: %s", session.errorMessage.c_str());
+        }
         if (session.previewTextureId != 0) {
             ImGui::Image((ImTextureID)(intptr_t)session.previewTextureId,
                          ImVec2(static_cast<float>(previewWidth), static_cast<float>(previewHeight)),
@@ -920,6 +947,8 @@ void Application::drawUniformsWindow() {
     }
 
     if (ImGui::Begin("Uniforms", &showUniforms_)) {
+        ImGui::TextUnformatted(workspace_.editingPostProcess() ? "Post-processing shader" : "Material shader");
+        ImGui::Separator();
         const auto& uniforms = workspace_.uniformState().definitions();
         if (uniforms.empty()) {
             ImGui::TextUnformatted("No uniforms discovered.");
@@ -1123,9 +1152,17 @@ void Application::drawShaderHelpWindow() {
     }
     if (ImGui::Begin("Shader Help", &showShaderHelp_)) {
         const std::string helpText =
-            "Phoenix GLSL globals supplied by ShaderEditor\n\n"
-            "The uniforms below are computed and uploaded automatically every frame by the app;\n"
-            "they never appear as editable rows in the Uniforms panel, so there is nothing to fill in.\n\n"
+            "The Material shader draws the model into scene color and depth textures.\n"
+            "The Post-processing shader filters the complete scene; the editor UI is not filtered.\n"
+            "Bundled files are named model_*.glsl and post/post_*.glsl respectively.\n\n"
+            "Post-processing shader inputs:\n"
+            "  iChannel0 (sampler2D): scene color; iChannel1 (sampler2D): scene depth.\n"
+            "  iResolution (vec3): pixel width, height, pixel aspect ratio 1.\n"
+            "  iTime (float): playback time in seconds. Depth is non-linear window depth.\n"
+            "  Edit the Material and Post-processing tabs separately; controls target the active tab.\n\n"
+            "Material shader: Phoenix GLSL globals supplied by ShaderEditor\n\n"
+            "The app supplies the camera, playback and imported-mesh values below automatically.\n"
+            "Camera inputs are hidden; other auto values may appear as read-only rows.\n\n"
             "Camera / transform:\n"
             "  view (mat4): view matrix of the active camera (free camera or the model camera\n"
             "    selected in the Render panel), supplied exactly like Phoenix does.\n"
@@ -1151,21 +1188,23 @@ void Application::drawShaderHelpWindow() {
             "  Mat_Kd (vec3): diffuse color.\n"
             "  Mat_Ks (vec3): specular color.\n"
             "  Mat_KsStrenght (float): specular strength/shininess.\n"
-            "  texture_diffuseN / texture_specularN / texture_normalsN / texture_heightN / ... (sampler2D):\n"
+            "  texture_diffuseN / texture_specularN / texture_normalN / texture_heightN / ... (sampler2D):\n"
             "    one uniform per texture slot the mesh's material carries, named\n"
             "    \"texture_\" + Phoenix texture type + 1-based index (e.g. texture_diffuse1).\n"
-            "    Bound automatically from the imported model's on-disk or embedded (.glb) images.\n\n"
+            "    Bound automatically from the imported model's on-disk or embedded (.glb) images.\n"
+            "  metallicFactor, roughnessFactor, transmissionFactor, materialOpacity (float),\n"
+            "  emissiveFactor (vec3): imported material properties.\n"
+            "  hasPbrTextures, hasPbrWorkflow, hasDiffuseTexture, hasNormalMap,\n"
+            "  hasEmissiveTexture, hasSpecularMap, hasHeightMap (bool): material flags.\n\n"
             "Skeletal animation (imported models with bones):\n"
             "  gBones[100] (mat4 array): per-bone skinning matrices for the currently selected\n"
             "    animation clip (Render panel 'Animation' dropdown), recomputed every frame.\n\n"
-            "Preview mesh vertex attributes (built-in primitives):\n"
-            "  aPos (location 0): vertex position.\n"
-            "  aUv (location 1): UV texture coordinate.\n\n"
-            "Imported model vertex attributes (Phoenix Mesh::setupMesh layout):\n"
+            "Vertex attributes (both built-in primitives and imported models):\n"
             "  aPos (0), aNormal (1), aTexCoords (2), aTangent (3), aBiTangent (4),\n"
             "  aBoneID (5, uvec4), aBoneWeight (6, vec4).\n\n"
-            "sampler2D uniforms you declare yourself: choose an image from the Uniforms panel.\n\n"
-            "Declare the inputs in the vertex shader and pass values to the fragment shader using out/in variables.";
+            "For primitives, choose images for sampler2D uniforms in the Uniforms panel.\n"
+            "Imported mesh material textures take precedence when present.\n\n"
+            "Declare inputs in each stage that needs them; pass vertex outputs to fragments using out/in.";
         std::vector<char> buffer(helpText.begin(), helpText.end());
         buffer.push_back('\0');
         ImGui::InputTextMultiline(

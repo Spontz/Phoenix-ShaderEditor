@@ -86,7 +86,7 @@ TEST_CASE("AssimpModelLoader imports the bundled animated CesiumMan (PBR) model"
     REQUIRE(!result.document.animations.empty());
 
     // Spec 008: CesiumMan is a genuine glTF PBR asset (authors metallic/roughness factors), so
-    // mega_material.glsl must be able to tell it apart from a classic Ka/Kd/Ks material and
+    // model_mega_material.glsl must be able to tell it apart from a classic Ka/Kd/Ks material and
     // automatically pick the Cook-Torrance shading path for it.
     bool foundPbrWorkflowMaterial = false;
     for (const auto& material : result.document.materials) {

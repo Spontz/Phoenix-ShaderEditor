@@ -1,7 +1,7 @@
 #type vertex
 #version 460 core
 
-// Same Phoenix-style skinned vertex layout as assets/shaders/mega_material.glsl, so the engine
+// Same Phoenix-style skinned vertex layout as assets/shaders/model_mega_material.glsl, so the engine
 // can upload the exact same per-mesh/material/bone/light uniforms without any shader-specific
 // branching on the C++ side (spec 008, User Story 6).
 layout (location = 0) in vec3 aPos;
@@ -47,7 +47,7 @@ void main() {
 // Rim lighting / Fresnel highlight (spec 008, User Story 6): adds a bright edge/halo along the
 // object's silhouette (where the surface normal is near-perpendicular to the view direction),
 // on top of standard per-pixel diffuse lighting. Reuses the same material/bone/single-light data
-// as assets/shaders/mega_material.glsl.
+// as assets/shaders/model_mega_material.glsl.
 
 out vec4 FragColor;
 

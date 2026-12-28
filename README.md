@@ -26,6 +26,8 @@ tool panels in a dockable Dear ImGui layout.
 - Shader editor undo/redo (`Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z`), literal
   search (`Ctrl+F`), and search/replace (`Ctrl+H`)
 - Automatic highlighting of all occurrences of selected text
+- Independent material and post-processing shader tabs, with a second
+  full-screen pass over the Render preview, including its background
 - Editable runtime uniforms including `float`, `int`, `bool`, `vec2`, `vec3`,
   `vec4`, `mat2`, `mat3`, `mat4`, and `sampler2D`
 - Mouse-driven preview navigation
@@ -63,12 +65,68 @@ when the editor has focus. Opening another document clears its undo history.
 See the [archived specification](specs/archive/010-editor-search-replace/spec.md)
 for requirements and verification limitations.
 
-### Engine-provided uniforms
+### Material and post-processing shaders
+
+The **Material** tab edits the shader used to draw the primitive or imported
+model. The **Post-processing** tab edits a separate shader applied to the
+complete Render image after the scene has been drawn. The editor UI itself is
+never filtered. Each tab retains its own document, file path, undo history and
+uniform values. Open, Save, Save As, Update, `Ctrl+S`, and `Ctrl+Enter` apply
+to the active tab; the Uniforms panel also follows the active tab.
+
+1. **Scene pass:** the `model_*.glsl` shader runs on the model or primitive
+   vertices and fragments; the renderer writes scene color and depth textures.
+2. **Screen pass:** the `post_*.glsl` shader runs on a full-screen triangle,
+   sampling the scene textures and producing a separate output texture. The
+   Render panel displays that output; ImGui is drawn afterwards.
+
+The two passes address different inputs: a model shader can skin vertices,
+use material textures and light a mesh, whereas a post shader can inspect
+neighboring pixels or transform the complete image, including its background.
+For example, Sobel edges and ASCII use the second pass. Files keep their
+existing folders: models in `assets/shaders/` or `assets/shaders/legacy/`,
+post-processing shaders in `assets/shaders/post/`. Old filenames gained the
+corresponding `model_` or `post_` prefix; archived specifications retain
+historical names. Existing external `.glsl` files do not need to be renamed.
+
+At startup the post-processing tab loads `assets/shaders/post/post_passthrough.glsl`.
+Open another `.glsl` file in that tab and press **Update Shader** to apply it.
+If compilation fails, the error is shown and the last valid effect remains
+active. Examples in `assets/shaders/post/` include pass-through, color grading,
+Sobel color edges, ASCII and animated depth contours. To restore the original appearance, open the
+pass-through shader again.
+
+Both shader types use the Phoenix `#type vertex` / `#type fragment` format.
+The post-processing vertex shader receives a full-screen triangle through
+`layout(location = 0) in vec2 aPos` in clip space. UVs derived as
+`aPos * 0.5 + 0.5` use OpenGL's bottom-left origin. These post-processing
+uniforms are supplied automatically and are not editable:
+
+| Uniform | Type | Value |
+|---|---|---|
+| `iChannel0` | `sampler2D` | Rendered scene color and alpha, including background |
+| `iChannel1` | `sampler2D` | Scene window depth, 0–1; cleared background is 1 |
+| `iResolution` | `vec3` | Framebuffer width, height in pixels and pixel aspect ratio 1 |
+| `iTime` | `float` | The existing playback time in seconds, controlled by Play/Pause/Reset |
+
+Depth is non-linear for perspective cameras, not distance in world units.
+Transparent surfaces follow the existing depth-write behavior; they may not
+appear in the depth texture. Color and depth have matching dimensions, and the
+pass-through shader introduces no additional color-space conversion.
+Other supported uniforms and image samplers are editable independently from
+the material shader. The names above are a subset inspired by
+[Shadertoy](https://www.shadertoy.com/howto); `iChannel1` specifically means
+scene depth here. Shadertoy `mainImage`, multipass buffers and its other inputs
+are not automatically supported.
+
+### Material shader engine-provided uniforms
 
 The preview engine supplies these Phoenix-compatible values automatically on
-every rendered frame or mesh draw. They are never discovered by uniform
-introspection, so they never appear in the `Uniforms` panel and cannot be
-edited there — declaring them in a shader is enough to receive them:
+every rendered frame or imported-mesh draw where applicable. Camera matrices
+and `uCameraPos` are hidden; other auto values may appear as read-only in the
+`Uniforms` panel. Imported mesh material values apply per mesh; primitives
+do not have imported material data. Declaring and using an appropriate uniform
+is enough to receive it:
 
 - `uniform mat4 view`: view matrix of the active camera (free camera or the
   selected model camera), exactly as Phoenix supplies it.
@@ -101,6 +159,8 @@ edited there — declaring them in a shader is enough to receive them:
   `texture_specular1`, `texture_normal1`, `texture_emissive1`,
   `texture_metalness1`, `texture_roughness1`, and `texture_height1`: active
   mesh texture slots, loaded from external files or embedded model images.
+  Samplers can also appear in the Uniforms panel for manual image selection on
+  primitives; imported material textures take precedence on model draws.
 - `uniform float metallicFactor`, `roughnessFactor`, `transmissionFactor`,
   `materialOpacity`: active mesh glTF metallic-roughness/transmission factors.
 - `uniform bool hasPbrTextures`, `hasDiffuseTexture`, `hasNormalMap`,
@@ -108,12 +168,12 @@ edited there — declaring them in a shader is enough to receive them:
   whether the active mesh has a dedicated texture/workflow for that channel,
   so a shader can fall back to the scalar factors/colors above when it does
   not. All of these flags are engine-supplied and read-only in the `Uniforms`
-  panel, exactly like the textures/factors they gate.
+  panel, like the factors they gate.
 - `uniform vec3 emissiveFactor`: active mesh glTF emissive color.
 
 The bundled `assets/models/NormalTangentTest/NormalTangentTest.glb` is a
 royalty-free Khronos CC0 sample with embedded normal maps; use it with
-`mega_material.glsl` (or `legacy/bump_mapping.glsl`) to validate tangent-space
+`model_mega_material.glsl` (or `legacy/model_bump_mapping.glsl`) to validate tangent-space
 bump mapping. See "Bundled shaders" below for a description of every shader
 shipped with the project.
 
@@ -127,7 +187,9 @@ correctly against either kind of render target.
 
 Declare and use these names in shader stages that need them. Other uniforms
 declared by the shader are discovered after a successful compile and remain
-editable from the `Uniforms` panel.
+editable from the `Uniforms` panel. For the full per-shader inventory of
+uniform names, types and purposes, including post-processing examples and
+legacy shaders, see [shader-uniforms.md](docs/shader-uniforms.md).
 
 ### Bundled shaders
 
@@ -136,45 +198,46 @@ with a `#type vertex` and `#type fragment` section. See
 [assets/shaders/README.md](assets/shaders/README.md) for the full catalog and
 [specs/archive/008-mega-shader-pbr-lighting/contracts/shader-catalog.md](specs/archive/008-mega-shader-pbr-lighting/contracts/shader-catalog.md)
 for the original design contract. Since the primitive and imported-model
-vertex layouts are unified (see above), every shader below can be applied to
-a built-in primitive or an imported model.
+vertex layouts are unified (see above), the model shaders below can be applied
+to a built-in primitive or an imported model. Post-processing shaders instead
+consume the full scene image.
 
 **Category 1 — learning / template** (no Assimp material data or bones):
 
-- `basic.glsl` — flat-shaded solid color from a single `uniform vec3 color`;
+- `model_basic.glsl` — flat-shaded solid color from a single `uniform vec3 color`;
   the minimal starting point for a new shader.
-- `uniforms.glsl` — demonstrates editable `float`/`vec4` uniforms
+- `model_uniforms.glsl` — demonstrates editable `float`/`vec4` uniforms
   (`intensity`, `tint`) with no lighting.
-- `diagnostics.glsl` — outputs solid white; useful for isolating whether a
+- `model_diagnostics.glsl` — outputs solid white; useful for isolating whether a
   problem is in geometry/transform setup or in shading.
-- `textured.glsl` — displays `texture_diffuse1` unlit. Imported model materials
+- `model_textured.glsl` — displays `texture_diffuse1` unlit. Imported model materials
   supply it automatically; for primitives, select an image in the Uniforms panel.
-- `pixel_lighting.glsl` — per-pixel ambient + diffuse + specular lighting
+- `model_pixel_lighting.glsl` — per-pixel ambient + diffuse + specular lighting
   using a face normal derived from screen-space derivatives (`dFdx`/`dFdy`).
 
 **Category 2 — realistic Assimp materials**:
 
-- `mega_material.glsl` — **recommended default shader** for any Assimp-imported
+- `model_mega_material.glsl` — **recommended default shader** for any Assimp-imported
   model. Supports skeletal animation (with a static-model fallback), a PBR
   metallic-roughness workflow and classic Blinn-Phong (chosen automatically
   per material), and every material map Assimp/glTF can provide: base
   color/diffuse, normal, metalness, roughness, emissive, specular, and height.
   Falls back to the imported material's `Mat_Ka`/`Mat_Kd`/`Mat_Ks` colors for
-  any channel with no texture. Single render pass, one light.
-- `legacy/*.glsl` — the shaders `mega_material.glsl` consolidates
-  (`bone_animation.glsl`, `bone_animation_bump_mapping.glsl`,
-  `bone_animation_material_only.glsl`, `bump_mapping.glsl`,
-  `material_pixel_lighting.glsl`, `pbr_animation.glsl`), kept as reference
+  any channel with no texture. Uses one light in the scene pass.
+- `legacy/*.glsl` — the shaders `model_mega_material.glsl` consolidates
+  (`model_bone_animation.glsl`, `model_bone_animation_bump_mapping.glsl`,
+  `model_bone_animation_material_only.glsl`, `model_bump_mapping.glsl`,
+  `model_material_pixel_lighting.glsl`, `model_pbr_animation.glsl`), kept as reference
   examples of each individual feature in isolation.
 
 **Category 3 — stylized/artistic Assimp materials**:
 
-- `toon_material.glsl` — cel/toon shading: discrete lighting bands
+- `model_toon_material.glsl` — cel/toon shading: discrete lighting bands
   (`toonBands`) over the same data pipeline (bones + material maps) as
-  `mega_material.glsl`.
-- `rim_lighting_material.glsl` — Fresnel-style rim/silhouette highlight
+  `model_mega_material.glsl`.
+- `model_rim_lighting_material.glsl` — Fresnel-style rim/silhouette highlight
   (`rimColor`/`rimPower`) over the same data pipeline.
-- `hatching_material.glsl` — pencil sketch with irregular screen-space strokes,
+- `model_hatching_material.glsl` — pencil sketch with irregular screen-space strokes,
   layered shadow hatching, graphite/paper grain and soft silhouette contours.
   Supports skeletal and node animation without UV or model-scale dependence.
   `hatchScale` is stroke spacing in pixels; adjust `strokeRoughness`,
@@ -187,26 +250,23 @@ a built-in primitive or an imported model.
   values are still preserved when reloading; restart the editor to preview
   the shader's fresh defaults. Constant expressions and nested constructors are
   not evaluated by the editor's lightweight uniform discovery.
-- `noise_distortion_material.glsl` — animated fractal-noise displacement,
+- `model_noise_distortion_material.glsl` — animated fractal-noise displacement,
   irregular dissolve holes and UV distortion, with skeletal/node animation and
   the same PBR/classic material texture slots as the mega shader. Adjust
   `distortionAmplitude`, `noiseScale`, `noiseSpeed`, `dissolveAmount` (0 intact,
   1 invisible), edge controls and `uvDistortion`. Noise advances with Play/Pause.
   Holes reveal the background; this is not background refraction. Use a
   subdivided mesh for displacement and scale the noise/amplitude to model units.
-- `legacy/pbr_animation_artistic.glsl` — earlier artistic PBR variant with
+- `legacy/model_pbr_animation_artistic.glsl` — earlier artistic PBR variant with
   extra user-editable "art direction" uniforms (`artMetallicBoost`,
   `artRoughnessBoost`, `artRoughnessBias`, `artSpecularIntensity`,
   `artAlbedoTint`, `artAmbientBoost`, `artOpacityMultiplier`,
   `artNormalStrength`, `artEmissiveBoost`); kept as reference, not merged into
   the newer stylized shaders.
 
-**Out of scope** (see [assets/shaders/README.md](assets/shaders/README.md) for
-details): baked ambient occlusion is feasible without a render-architecture
-change and is a candidate for a future spec; real-time SSAO and a
-Bokeh/Depth-of-Field shader both require a sampleable depth attachment and a
-second post-process pass, which the single-framebuffer/single-pass
-`PreviewRenderer` does not currently support.
+**Future effects:** baked ambient occlusion, SSAO and depth of field are not
+implemented. Scene depth is available to the second pass, but adding these
+effects still requires their own shaders and any additional inputs or passes.
 
 
 ### Keyframe animation and cameras

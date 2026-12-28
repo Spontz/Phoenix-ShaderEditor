@@ -6,6 +6,7 @@ add_executable(shader_editor_tests
     unit/test_example_shaders.cpp
     unit/test_model_info.cpp
     unit/test_playback_clock.cpp
+    unit/test_post_processing.cpp
     unit/test_preview_camera.cpp
     unit/test_render_session.cpp
     unit/test_shader_file_service.cpp

@@ -27,6 +27,7 @@ namespace shadereditor {
 class WorkspaceController {
   public:
     explicit WorkspaceController(DiagnosticsState& diagnostics);
+    void releaseOpenGlResources() { previewRenderer_.releaseOpenGlResources(); }
 
     // File operations update the active document and rebuild dependent state when possible.
     bool openShader(const std::filesystem::path& shaderPath);
@@ -40,6 +41,10 @@ class WorkspaceController {
     void discardUnsavedChanges();
     // updateShaders refreshes the logical render session; actual drawing happens on demand.
     bool updateShaders();
+    bool updateActiveShader();
+    bool openPostProcessShader(const std::filesystem::path& shaderPath);
+    void setEditingPostProcess(bool post) { editingPostProcess_ = post; }
+    [[nodiscard]] bool editingPostProcess() const { return editingPostProcess_; }
     // Advances the playback clock (by the real time elapsed since the previous call) and renders.
     const RenderSession& renderPreview(int width, int height);
     bool handleKeyChord(const std::string& chord);
@@ -97,9 +102,11 @@ class WorkspaceController {
     // cleared when a load fails, so the "Model info" panel never shows stale or partial data.
     [[nodiscard]] const ModelInfoSummary& modelInfo() const { return modelInfo_; }
 
-    [[nodiscard]] ShaderEditorState& editorState() { return editorState_; }
-    [[nodiscard]] const ShaderEditorState& editorState() const { return editorState_; }
-    [[nodiscard]] const UniformState& uniformState() const { return uniformState_; }
+    [[nodiscard]] ShaderEditorState& editorState() { return editingPostProcess_ ? postEditorState_ : editorState_; }
+    [[nodiscard]] const ShaderEditorState& editorState() const { return editingPostProcess_ ? postEditorState_ : editorState_; }
+    [[nodiscard]] const ShaderEditorState& materialEditorState() const { return editorState_; }
+    [[nodiscard]] const ShaderEditorState& postEditorState() const { return postEditorState_; }
+    [[nodiscard]] const UniformState& uniformState() const { return editingPostProcess_ ? postUniformState_ : uniformState_; }
     [[nodiscard]] const RenderSession& renderSession() const { return renderSession_; }
 
   private:
@@ -117,7 +124,10 @@ class WorkspaceController {
     PreviewRenderer previewRenderer_;
     AssimpModelLoader modelLoader_;
     ShaderEditorState editorState_;
+    ShaderEditorState postEditorState_;
     UniformState uniformState_;
+    UniformState postUniformState_;
+    bool editingPostProcess_ {false};
     RenderSession renderSession_;
     ModelInfoSummary modelInfo_;
     PlaybackClockState playbackClock_;

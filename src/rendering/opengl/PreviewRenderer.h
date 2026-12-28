@@ -24,6 +24,7 @@ class PreviewRenderer {
   public:
     PreviewRenderer() = default;
     ~PreviewRenderer();
+    void releaseOpenGlResources();
 
     // Validates shaders and refreshes CPU-side preview state.
     RenderSession updatePreview(const ShaderPairDocument& document,
@@ -36,6 +37,10 @@ class PreviewRenderer {
                               const std::vector<UniformDefinition>& uniforms,
                               int width,
                               int height);
+    bool updatePostProcess(const ShaderPairDocument& document, std::string& errorMessage);
+    void setPostProcessUniforms(const std::vector<UniformDefinition>& uniforms) {
+        postProcessUniforms_ = uniforms;
+    }
 
     // Makes `document` the active render target as RenderTargetKind::Model. The renderer takes
     // ownership of the CPU-side mesh data and lazily creates GPU buffers/textures for it the
@@ -105,7 +110,9 @@ class PreviewRenderer {
     bool ensureFramebuffer(int width, int height, std::string& errorMessage);
     bool ensureMesh(const PreviewPrimitive& primitive, std::string& errorMessage);
     bool ensureModelGpuResources(std::string& errorMessage);
-    int applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms);
+    int applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms,
+                      int firstTextureUnit = 0, bool postProcess = false, std::string* errorMessage = nullptr);
+    bool renderPostProcess(RenderSession& session, int width, int height);
     // Binds one imported mesh's textures/material colors/bone matrices and issues its draw call.
     static void uploadMeshTransforms(GLuint program, const ResolvedCamera& camera, const glm::mat4& modelMatrix);
     // Binds one material's uniforms and textures. Called once per material group, not per mesh.
@@ -135,6 +142,12 @@ class PreviewRenderer {
     GLuint framebuffer_ {0};
     GLuint colorTexture_ {0};
     GLuint depthStencilBuffer_ {0};
+    GLuint postProgram_ {0};
+    GLuint postFramebuffer_ {0};
+    GLuint postColorTexture_ {0};
+    GLuint postVao_ {0};
+    GLuint postVbo_ {0};
+    std::vector<UniformDefinition> postProcessUniforms_;
     int framebufferWidth_ {0};
     int framebufferHeight_ {0};
     std::string compiledVertexSource_;

@@ -2,7 +2,7 @@
 #version 460 core
 
 // Phoenix-style skinned vertex layout for imported (Assimp) meshes, identical to
-// legacy/pbr_animation.glsl. Bone attributes default to zero for meshes without a skeleton, in
+// legacy/model_pbr_animation.glsl. Bone attributes default to zero for meshes without a skeleton, in
 // which case skinTransform below collapses to the identity matrix (see spec 008, FR-002/FR-003).
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
@@ -114,7 +114,7 @@ uniform float ambientStrength = 1.0;
 const float kPi = 3.14159265359;
 
 // Standard Cook-Torrance PBR terms (GGX distribution, Smith geometry, Schlick Fresnel), reused
-// unmodified from legacy/pbr_animation.glsl.
+// unmodified from legacy/model_pbr_animation.glsl.
 float distributionGGX(vec3 normal, vec3 halfway, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -186,12 +186,12 @@ void main() {
         color = (diffuse + specular) * radiance;
         color += albedo * 0.03; // small constant ambient term so unlit areas aren't pure black
 
-        // Reinhard tone mapping + gamma correction, matching legacy/pbr_animation.glsl's display
+        // Reinhard tone mapping + gamma correction, matching legacy/model_pbr_animation.glsl's display
         // curve so PBR materials look identical whether drawn by that shader or this one.
         color = color / (color + vec3(1.0));
         color = pow(color, vec3(1.0 / 2.2));
     } else {
-        // --- Classic (Blinn-Phong) path, matching legacy/material_pixel_lighting.glsl ---
+        // --- Classic (Blinn-Phong) path, matching legacy/model_material_pixel_lighting.glsl ---
         vec3 specularColor = hasSpecularMap ? texture(texture_specular1, uv).rgb * Mat_Ks : Mat_Ks;
         float specularTerm = (Mat_KsStrenght > 0.0 && nDotL > 0.0)
             ? pow(max(dot(normal, halfway), 0.0), max(Mat_KsStrenght, 1.0))

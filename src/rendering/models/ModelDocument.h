@@ -59,17 +59,17 @@ struct ModelMaterial {
     glm::vec3 colorSpecular {0.0F};   // Mat_Ks
     float specularStrength {0.0F};    // Mat_KsStrenght
     // glTF metallic-roughness workflow factors (AI_MATKEY_METALLIC_FACTOR/ROUGHNESS_FACTOR),
-    // uploaded to assets/shaders/mega_material.glsl's metallicFactor/roughnessFactor uniforms so
+    // uploaded to assets/shaders/model_mega_material.glsl's metallicFactor/roughnessFactor uniforms so
     // PBR glTF imports render with their authored values instead of the shader's 1.0 defaults.
     float metallicFactor {1.0F};
     float roughnessFactor {1.0F};
     // True when this material has a dedicated metalness and/or roughness texture (glTF's
     // metallicRoughnessTexture, split by AssimpModelLoader into separate "texture_metalness1"/
-    // "texture_roughness1" slots), matching mega_material.glsl's hasPbrTextures uniform.
+    // "texture_roughness1" slots), matching model_mega_material.glsl's hasPbrTextures uniform.
     bool hasPbrTextures {false};
     // True when a "texture_diffuse1"/"texture_base_color1" slot is present. Some glTF materials
     // (e.g. Khronos's CarConcept "Mechanical" material) carry only a baseColorFactor and no
-    // baseColorTexture at all; mega_material.glsl uses this to fall back to colorDiffuse instead
+    // baseColorTexture at all; model_mega_material.glsl uses this to fall back to colorDiffuse instead
     // of sampling an unbound texture unit (which previously produced garbage/black output).
     bool hasDiffuseTexture {false};
     // glTF's KHR_materials_transmission factor (AI_MATKEY_TRANSMISSION_FACTOR): 0 = fully
@@ -80,11 +80,11 @@ struct ModelMaterial {
     // transmissionFactor since either can make a material translucent independently.
     float opacity {1.0F};
     // True when a "texture_normal1" slot (glTF normalTexture) is present, matching
-    // mega_material.glsl's hasNormalMap uniform; falls back to the interpolated vertex normal
+    // model_mega_material.glsl's hasNormalMap uniform; falls back to the interpolated vertex normal
     // when false instead of sampling an unbound sampler.
     bool hasNormalMap {false};
     // True when a "texture_emissive1" slot (glTF emissiveTexture) is present, matching
-    // mega_material.glsl's hasEmissiveTexture uniform.
+    // model_mega_material.glsl's hasEmissiveTexture uniform.
     bool hasEmissiveTexture {false};
     // glTF emissive color factor (AI_MATKEY_COLOR_EMISSIVE), multiplied with the emissive
     // texture (or used alone when hasEmissiveTexture is false) to add self-illumination, e.g.
@@ -94,14 +94,14 @@ struct ModelMaterial {
     // (regardless of value) or has a dedicated PBR texture (hasPbrTextures). Distinguishes
     // genuine glTF/PBR materials from classic Ka/Kd/Ks materials (OBJ/FBX/DAE without PBR data),
     // whose metallicFactor/roughnessFactor are otherwise indistinguishable defaults. Used by
-    // assets/shaders/mega_material.glsl to automatically pick Cook-Torrance PBR vs. classic
+    // assets/shaders/model_mega_material.glsl to automatically pick Cook-Torrance PBR vs. classic
     // Blinn-Phong shading per material, with no user intervention (see spec 008, User Story 3).
     bool hasPbrWorkflow {false};
     // True when a "texture_specular1" slot (aiTextureType_SPECULAR) is present, matching
-    // mega_material.glsl's hasSpecularMap uniform; falls back to colorSpecular when false.
+    // model_mega_material.glsl's hasSpecularMap uniform; falls back to colorSpecular when false.
     bool hasSpecularMap {false};
     // True when a "texture_height1" slot (aiTextureType_HEIGHT) is present, matching
-    // mega_material.glsl's hasHeightMap uniform.
+    // model_mega_material.glsl's hasHeightMap uniform.
     bool hasHeightMap {false};
 };
 

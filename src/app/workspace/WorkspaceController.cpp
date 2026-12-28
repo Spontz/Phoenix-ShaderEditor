@@ -7,10 +7,25 @@ namespace shadereditor {
 WorkspaceController::WorkspaceController(DiagnosticsState& diagnostics) : diagnostics_(diagnostics) {}
 
 bool WorkspaceController::openShader(const std::filesystem::path& shaderPath) {
+    if (editingPostProcess_) return openPostProcessShader(shaderPath);
     try {
         editorState_.attachDocument(fileService_.load(shaderPath));
         diagnostics_.addInfo("Loaded Phoenix shader.");
         return updateShaders();
+    } catch (const std::exception& ex) {
+        diagnostics_.addError(ex.what());
+        return false;
+    }
+}
+bool WorkspaceController::openPostProcessShader(const std::filesystem::path& shaderPath) {
+    try {
+        postEditorState_.attachDocument(fileService_.load(shaderPath));
+        diagnostics_.addInfo("Loaded post-processing shader.");
+        const bool previous = editingPostProcess_;
+        editingPostProcess_ = true;
+        const bool result = updateActiveShader();
+        editingPostProcess_ = previous;
+        return result;
     } catch (const std::exception& ex) {
         diagnostics_.addError(ex.what());
         return false;
@@ -37,7 +52,7 @@ bool WorkspaceController::openFragmentShader(const std::filesystem::path& shader
 }
 bool WorkspaceController::saveShaders() {
     try {
-        fileService_.save(editorState_.document());
+        fileService_.save(editorState().document());
         diagnostics_.addInfo("Saved shader pair.");
         return true;
     } catch (const std::exception& ex) {
@@ -46,11 +61,11 @@ bool WorkspaceController::saveShaders() {
     }
 }
 
-void WorkspaceController::discardUnsavedChanges() { editorState_.document().isDirty = false; }
+void WorkspaceController::discardUnsavedChanges() { editorState().document().isDirty = false; }
 
 bool WorkspaceController::saveShadersAs(const std::filesystem::path& newPath) {
     try {
-        fileService_.saveAs(editorState_.document(), newPath);
+        fileService_.saveAs(editorState().document(), newPath);
         diagnostics_.addInfo("Saved shader as " + newPath.string() + ".");
         return true;
     } catch (const std::exception& ex) {
@@ -59,8 +74,50 @@ bool WorkspaceController::saveShadersAs(const std::filesystem::path& newPath) {
     }
 }
 
+bool WorkspaceController::updateActiveShader() {
+    if (!editingPostProcess_) return updateShaders();
+    diagnostics_.clearShaderErrors("Post-processing");
+    auto uniforms = introspectionService_.discover(postEditorState_.document(), true);
+    const auto validateBuiltIn = [&](const UniformDefinition& uniform) {
+        const char* required = nullptr;
+        if (uniform.name == "iChannel0" || uniform.name == "iChannel1") required = "sampler2D";
+        else if (uniform.name == "iResolution") required = "vec3";
+        else if (uniform.name == "iTime") required = "float";
+        if (required != nullptr) {
+            if (uniform.kind != required || uniform.isArray) {
+                diagnostics_.addError("Post-processing: uniform " + uniform.name + " must be a non-array " + required + ".");
+                return false;
+            }
+        }
+        return true;
+    };
+    // Validate stages separately so duplicate names cannot hide a type mismatch.
+    ShaderPairDocument fragmentOnly;
+    fragmentOnly.fragmentSource = postEditorState_.document().fragmentSource;
+    for (const auto& uniform : introspectionService_.discover(fragmentOnly, true)) {
+        if (!validateBuiltIn(uniform)) return false;
+    }
+    for (auto& uniform : uniforms) {
+        if (!validateBuiltIn(uniform)) return false;
+        if (uniform.name == "iChannel0" || uniform.name == "iChannel1" ||
+            uniform.name == "iResolution" || uniform.name == "iTime") {
+            uniform.provenance = UniformProvenance::PhoenixAuto;
+            uniform.editable = false;
+        }
+    }
+    std::string error;
+    if (!previewRenderer_.updatePostProcess(postEditorState_.document(), error)) {
+        diagnostics_.addError("Post-processing: " + error);
+        return false;
+    }
+    postUniformState_.setDefinitions(uniforms);
+    previewRenderer_.setPostProcessUniforms(postUniformState_.definitions());
+    diagnostics_.addInfo("Updated post-processing shader.");
+    return true;
+}
+
 bool WorkspaceController::updateShaders() {
-    diagnostics_.clearShaderErrors();
+    diagnostics_.clearShaderErrors("Material");
     // Compile first so a failed attempt cannot replace the last valid uniform state.
     const auto previousInteraction = renderSession_.interactionState;
     const auto previousPrimitive = renderSession_.selectedPrimitiveId;
@@ -76,7 +133,7 @@ bool WorkspaceController::updateShaders() {
     const auto nextSession = previewRenderer_.updatePreview(editorState_.document(), previousPrimitive, uniformState_.definitions());
     if (nextSession.frameStatus == FrameStatus::Error) {
         renderSession_.errorMessage = nextSession.errorMessage;
-        diagnostics_.addError(renderSession_.errorMessage);
+        diagnostics_.addError("Material: " + renderSession_.errorMessage);
         return false;
     }
 
@@ -137,7 +194,7 @@ void WorkspaceController::setRenderBackgroundColor(const glm::vec4& color) {
 
 bool WorkspaceController::handleKeyChord(const std::string& chord) {
     if (chord == "Ctrl+Enter") {
-        return updateShaders();
+        return updateActiveShader();
     }
     if (chord == "Ctrl+S") {
         return saveShaders();
@@ -249,6 +306,11 @@ void WorkspaceController::selectCamera(int cameraIndex) {
 }
 
 void WorkspaceController::applyUniform(const std::string& name, UniformValue value) {
+    if (editingPostProcess_) {
+        postUniformState_.apply(name, std::move(value));
+        previewRenderer_.setPostProcessUniforms(postUniformState_.definitions());
+        return;
+    }
     // Uniform edits reuse the preview refresh path so the rendered result updates immediately.
     uniformState_.apply(name, std::move(value));
     updateShaders();

@@ -66,6 +66,8 @@ GLuint compileShader(
 
 PreviewRenderer::~PreviewRenderer() { destroyGpuResources(); }
 
+void PreviewRenderer::releaseOpenGlResources() { destroyGpuResources(); }
+
 RenderSession PreviewRenderer::updatePreview(const ShaderPairDocument& document,
                                              const std::string& primitiveId,
                                              const std::vector<UniformDefinition>& uniforms) {
@@ -216,7 +218,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         glDisable(GL_BLEND);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-        session.previewTextureId = colorTexture_;
+        if (!renderPostProcess(session, width, height)) return session;
         session.previewWidth = width;
         session.previewHeight = height;
         session.frameStatus = FrameStatus::Rendering;
@@ -247,7 +249,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
     glUseProgram(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    session.previewTextureId = colorTexture_;
+    if (!renderPostProcess(session, width, height)) return session;
     session.previewWidth = width;
     session.previewHeight = height;
     session.frameStatus = FrameStatus::Rendering;
@@ -288,10 +290,13 @@ void PreviewRenderer::destroyGpuResources() {
         glDeleteProgram(program_);
         program_ = 0;
     }
-    if (depthStencilBuffer_ != 0) {
-        glDeleteRenderbuffers(1, &depthStencilBuffer_);
-        depthStencilBuffer_ = 0;
-    }
+    if (depthStencilBuffer_ != 0) glDeleteTextures(1, &depthStencilBuffer_);
+    if (postProgram_ != 0) glDeleteProgram(postProgram_);
+    if (postFramebuffer_ != 0) glDeleteFramebuffers(1, &postFramebuffer_);
+    if (postColorTexture_ != 0) glDeleteTextures(1, &postColorTexture_);
+    if (postVao_ != 0) glDeleteVertexArrays(1, &postVao_);
+    if (postVbo_ != 0) glDeleteBuffers(1, &postVbo_);
+    depthStencilBuffer_ = postProgram_ = postFramebuffer_ = postColorTexture_ = postVao_ = postVbo_ = 0;
     for (const auto& [_, texture] : textures_) {
         if (texture != 0) {
             glDeleteTextures(1, &texture);
@@ -307,6 +312,7 @@ void PreviewRenderer::destroyGpuResources() {
         glDeleteFramebuffers(1, &framebuffer_);
         framebuffer_ = 0;
     }
+    framebufferWidth_ = framebufferHeight_ = 0;
 
     for (auto& buffers : activeModelBuffers_) {
         if (buffers.indexBuffer != 0) {
@@ -325,6 +331,126 @@ void PreviewRenderer::destroyGpuResources() {
 }
 
 bool PreviewRenderer::hasOpenGlContext() const { return glfwGetCurrentContext() != nullptr; }
+
+bool PreviewRenderer::updatePostProcess(const ShaderPairDocument& document, std::string& errorMessage) {
+    const auto validation = shaderProgramService_.compileAndLink(document);
+    if (!validation.success) {
+        errorMessage = validation.errorMessage;
+        return false;
+    }
+    if (!hasOpenGlContext()) return true;
+    const GLuint vertex = compileShader(GL_VERTEX_SHADER, document.vertexSource.c_str(),
+                                        "Post-process vertex", document.vertexLineMap, errorMessage);
+    if (vertex == 0) return false;
+    const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, document.fragmentSource.c_str(),
+                                          "Post-process fragment", document.fragmentLineMap, errorMessage);
+    if (fragment == 0) {
+        glDeleteShader(vertex);
+        return false;
+    }
+    const GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint success = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &success);
+    if (success != GL_TRUE) {
+        GLint length = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<std::size_t>(std::max(length, 1)), '\0');
+        glGetProgramInfoLog(program, length, nullptr, log.data());
+        glDeleteProgram(program);
+        errorMessage = "Post-process link: " + log;
+        return false;
+    }
+    GLint count = 0;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint index = 0; index < count; ++index) {
+        char name[256] {};
+        GLsizei length = 0;
+        GLint size = 0;
+        GLenum type = 0;
+        glGetActiveUniform(program, static_cast<GLuint>(index), sizeof(name), &length, &size, &type, name);
+        std::string_view uniformName(name, static_cast<std::size_t>(length));
+        const bool array = uniformName.ends_with("[0]");
+        if (array) uniformName.remove_suffix(3);
+        GLenum expected = 0;
+        if (uniformName == "iChannel0" || uniformName == "iChannel1") expected = GL_SAMPLER_2D;
+        else if (uniformName == "iResolution") expected = GL_FLOAT_VEC3;
+        else if (uniformName == "iTime") expected = GL_FLOAT;
+        if (expected != 0 && (type != expected || size != 1 || array)) {
+            errorMessage = "Invalid post-process built-in uniform: " + std::string(uniformName);
+            glDeleteProgram(program);
+            return false;
+        }
+    }
+    if (postProgram_ != 0) glDeleteProgram(postProgram_);
+    postProgram_ = program;
+    return true;
+}
+
+bool PreviewRenderer::renderPostProcess(RenderSession& session, int width, int height) {
+    if (postProgram_ == 0) {
+        session.previewTextureId = colorTexture_;
+        return true;
+    }
+    GLint textureLimit = 0;
+    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &textureLimit);
+    int requiredUnits = 2;
+    for (const auto& uniform : postProcessUniforms_) {
+        if (uniform.provenance == UniformProvenance::User &&
+            std::holds_alternative<std::string>(uniform.currentValue) &&
+            glGetUniformLocation(postProgram_, uniform.name.c_str()) >= 0) {
+            ++requiredUnits;
+        }
+    }
+    if (requiredUnits > textureLimit) {
+        session.frameStatus = FrameStatus::Error;
+        session.errorMessage = "Post-processing shader exceeds the available texture units.";
+        return false;
+    }
+    if (postVao_ == 0) {
+        constexpr float vertices[] = {-1.0F, -1.0F, 3.0F, -1.0F, -1.0F, 3.0F};
+        glGenVertexArrays(1, &postVao_);
+        glGenBuffers(1, &postVbo_);
+        glBindVertexArray(postVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, postVbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, postFramebuffer_);
+    glViewport(0, 0, width, height);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (applyUniforms(postProgram_, session, postProcessUniforms_, 2, true, &session.errorMessage) < 0) {
+        glUseProgram(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        session.frameStatus = FrameStatus::Error;
+        return false;
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, colorTexture_);
+    glUniform1i(glGetUniformLocation(postProgram_, "iChannel0"), 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, depthStencilBuffer_);
+    glUniform1i(glGetUniformLocation(postProgram_, "iChannel1"), 1);
+    glUniform3f(glGetUniformLocation(postProgram_, "iResolution"),
+                static_cast<float>(width), static_cast<float>(height), 1.0F);
+    glUniform1f(glGetUniformLocation(postProgram_, "iTime"), session.playback.elapsedSeconds());
+    glBindVertexArray(postVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUseProgram(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    session.previewTextureId = postColorTexture_;
+    return true;
+}
 
 bool PreviewRenderer::ensureProgram(const ShaderPairDocument& document, std::string& errorMessage) {
     if (program_ != 0 && compiledVertexSource_ == document.vertexSource && compiledFragmentSource_ == document.fragmentSource) {
@@ -378,6 +504,8 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
         return true;
     }
 
+    // Invalidate cached dimensions before allocation: a failed resize must be retried.
+    framebufferWidth_ = framebufferHeight_ = 0;
     if (framebuffer_ == 0) {
         glGenFramebuffers(1, &framebuffer_);
     }
@@ -385,7 +513,7 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
         glGenTextures(1, &colorTexture_);
     }
     if (depthStencilBuffer_ == 0) {
-        glGenRenderbuffers(1, &depthStencilBuffer_);
+        glGenTextures(1, &depthStencilBuffer_);
     }
 
     glBindTexture(GL_TEXTURE_2D, colorTexture_);
@@ -395,12 +523,17 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glBindRenderbuffer(GL_RENDERBUFFER, depthStencilBuffer_);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+    glBindTexture(GL_TEXTURE_2D, depthStencilBuffer_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0,
+                 GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTexture_, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencilBuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depthStencilBuffer_, 0);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -408,6 +541,21 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
         return false;
     }
 
+    if (postFramebuffer_ == 0) glGenFramebuffers(1, &postFramebuffer_);
+    if (postColorTexture_ == 0) glGenTextures(1, &postColorTexture_);
+    glBindTexture(GL_TEXTURE_2D, postColorTexture_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER, postFramebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, postColorTexture_, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        errorMessage = "Post-process framebuffer is incomplete.";
+        return false;
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     framebufferWidth_ = width;
     framebufferHeight_ = height;
@@ -708,22 +856,25 @@ GLuint PreviewRenderer::uploadRgbaTexture(const unsigned char* pixels, int width
     return texture;
 }
 
-int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms) {
+int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms,
+                                   int firstTextureUnit, bool postProcess, std::string* errorMessage) {
     glUseProgram(program);
 
     // One resolved camera drives every camera-derived uniform this frame. Because "MVP" is
     // literally projection * view * model, it can never disagree with the individual matrices,
     // and uCameraPos always follows the currently selected camera (free or scene, static or
     // animated) without any cross-frame caching to invalidate.
-    const ResolvedCamera camera = resolveActiveCamera(session);
-    const glm::mat4 modelMatrix = previewCamera_.modelMatrix(session.interactionState);
-    uploadMeshTransforms(program, camera, modelMatrix);
+    if (!postProcess) {
+        const ResolvedCamera camera = resolveActiveCamera(session);
+        const glm::mat4 modelMatrix = previewCamera_.modelMatrix(session.interactionState);
+        uploadMeshTransforms(program, camera, modelMatrix);
+    }
 
-    int textureUnit = 0;
+    int textureUnit = firstTextureUnit;
     for (const auto& uniform : uniforms) {
         const GLint location = glGetUniformLocation(program, uniform.name.c_str());
-        if (location < 0 || uniform.name == "MVP" || uniform.name == "uCameraPos" || uniform.name == "model" ||
-            uniform.name == "view" || uniform.name == "projection") {
+        if (location < 0 || (!postProcess && (uniform.name == "MVP" || uniform.name == "uCameraPos" || uniform.name == "model" ||
+            uniform.name == "view" || uniform.name == "projection"))) {
             continue;
         }
 
@@ -775,6 +926,10 @@ int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session,
                 int channels = 0;
                 stbi_uc* pixels = stbi_load(value->c_str(), &width, &height, &channels, 4);
                 if (pixels == nullptr) {
+                    if (errorMessage != nullptr) {
+                        *errorMessage = "Could not load post-processing texture: " + *value;
+                        return -1;
+                    }
                     continue;
                 }
                 glGenTextures(1, &texture);
@@ -905,7 +1060,7 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, 
         glUniform1f(specularStrengthLocation, material.specularStrength);
     }
 
-    // Upload glTF's metallic-roughness workflow values for assets/shaders/mega_material.glsl.
+    // Upload glTF's metallic-roughness workflow values for assets/shaders/model_mega_material.glsl.
     // These come straight from the imported material (AI_MATKEY_METALLIC_FACTOR/ROUGHNESS_FACTOR
     // and whether dedicated metalness/roughness textures were found), overriding whatever the
     // user may have set in the Uniforms panel for these names so imported PBR materials render
@@ -947,7 +1102,7 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, 
         glUniform3fv(emissiveFactorLocation, 1, glm::value_ptr(material.emissiveFactor));
     }
     // Selects Cook-Torrance PBR vs. classic Blinn-Phong shading automatically per material
-    // (assets/shaders/mega_material.glsl), and whether dedicated specular/height maps exist
+    // (assets/shaders/model_mega_material.glsl), and whether dedicated specular/height maps exist
     // (spec 008, FR-006).
     const GLint hasPbrWorkflowLocation = glGetUniformLocation(program, "hasPbrWorkflow");
     if (hasPbrWorkflowLocation >= 0) {
@@ -993,7 +1148,7 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, 
 }
 
 bool PreviewRenderer::isMaterialTransparent(const ModelMaterial& material) {
-    // Mirrors the alpha computed in mega_material.glsl's fragment shader
+    // Mirrors the alpha computed in model_mega_material.glsl's fragment shader
     // (min(materialOpacity, 1 - transmissionFactor)): anything below fully opaque needs blending
     // and must be drawn after - not intermixed with - the opaque geometry.
     const float alpha = std::min(material.opacity, 1.0F - material.transmissionFactor);

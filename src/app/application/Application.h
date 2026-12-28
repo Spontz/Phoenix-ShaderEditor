@@ -63,6 +63,7 @@ class Application {
     WorkspaceController workspace_;
     DockspaceHost dockspaceHost_;
     ShaderEditorPanel shaderEditorPanel_;
+    ShaderEditorPanel postEditorPanel_;
     RenderViewPanel renderViewPanel_;
     UniformsPanel uniformsPanel_;
     DiagnosticsPanel diagnosticsPanel_;
@@ -73,6 +74,7 @@ class Application {
     std::filesystem::path exampleShaderPath_;
     std::filesystem::path pixelLightingShaderPath_;
     std::filesystem::path shaderDialogDirectory_;
+    std::filesystem::path postShaderDialogDirectory_;
     std::filesystem::path modelDialogDirectory_;
     bool showShaderEditor_ {true};
     bool showRenderView_ {true};
@@ -89,6 +91,7 @@ class Application {
     std::string replaceText_;
     std::string searchStatus_;
     TextEditor shaderEditor_;
+    TextEditor postEditor_;
     float editorTextScale_ {1.0F};
     bool vsyncEnabled_ {true};
     glm::vec4 renderBackgroundColor_ {0.09F, 0.10F, 0.13F, 1.0F};

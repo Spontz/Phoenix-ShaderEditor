@@ -1,7 +1,7 @@
 #type vertex
 #version 460 core
 
-// Phoenix-style vertex layout (also matches assets/shaders/bone_animation.glsl)
+// Phoenix-style vertex layout (also matches assets/shaders/model_bone_animation.glsl)
 // so bump-mapped models can share the same imported mesh attributes.
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;

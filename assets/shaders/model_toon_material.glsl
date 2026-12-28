@@ -1,7 +1,7 @@
 #type vertex
 #version 460 core
 
-// Same Phoenix-style skinned vertex layout as assets/shaders/mega_material.glsl, so the engine
+// Same Phoenix-style skinned vertex layout as assets/shaders/model_mega_material.glsl, so the engine
 // can upload the exact same per-mesh/material/bone/light uniforms without any shader-specific
 // branching on the C++ side (spec 008, User Story 5).
 layout (location = 0) in vec3 aPos;
@@ -46,7 +46,7 @@ void main() {
 
 // Toon (cel) shading (spec 008, User Story 5): quantizes the diffuse term into a fixed number of
 // discrete lighting bands instead of a smooth gradient, for a stylized/cartoon look. Reuses the
-// same material/bone/single-light data as assets/shaders/mega_material.glsl.
+// same material/bone/single-light data as assets/shaders/model_mega_material.glsl.
 
 out vec4 FragColor;
 
@@ -79,7 +79,7 @@ void main() {
     float quantized = floor(diffuseTerm * bands) / bands;
 
     // A thin dark rim where the surface faces away from the camera reinforces the cel-shaded
-    // silhouette look, evaluated the same way rim_lighting_material.glsl computes its highlight.
+    // silhouette look, evaluated the same way model_rim_lighting_material.glsl computes its highlight.
     vec3 viewDir = normalize(uCameraPos - vWorldPos);
     float edge = 1.0 - max(dot(normal, viewDir), 0.0);
     float outline = edge > 0.85 ? 0.0 : 1.0;

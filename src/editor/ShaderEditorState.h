@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "editor/ShaderPairDocument.h"
+#include <cstddef>
 
 namespace shadereditor {
 class ShaderEditorState {
@@ -11,9 +12,11 @@ class ShaderEditorState {
     void updateFragmentSource(const std::string& source);
     [[nodiscard]] ShaderPairDocument& document() { return document_; }
     [[nodiscard]] const ShaderPairDocument& document() const { return document_; }
+    [[nodiscard]] std::size_t documentRevision() const { return documentRevision_; }
 
   private:
     ShaderPairDocument document_;
+    std::size_t documentRevision_ {0};
 };
 }  // namespace shadereditor
 

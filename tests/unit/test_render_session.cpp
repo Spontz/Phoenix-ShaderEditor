@@ -96,7 +96,7 @@ TEST_CASE("model material textures retain separate OpenGL texture units") {
     }
     {
         const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
-        const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "textured.glsl");
+        const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "model_textured.glsl");
         auto model = shadereditor::AssimpModelLoader {}.load(root / "assets" / "models" / "Fox" / "Fox.glb");
         REQUIRE(model.success);
         const glm::vec3 center = model.document.boundsCenter();
@@ -150,7 +150,7 @@ TEST_CASE("hatching shader renders primitives and an animated model") {
     REQUIRE(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0);
 
     const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
-    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "hatching_material.glsl");
+    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "model_hatching_material.glsl");
     auto uniforms = shadereditor::UniformIntrospectionService {}.discover(shader);
     shadereditor::PreviewRenderer renderer;
     auto session = renderer.updatePreview(shader, "sphere", uniforms);
@@ -247,7 +247,7 @@ TEST_CASE("noise distortion shader erodes displaces and textures animated models
     REQUIRE(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0);
 
     const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
-    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "noise_distortion_material.glsl");
+    const auto shader = shadereditor::ShaderFileService {}.load(root / "assets" / "shaders" / "model_noise_distortion_material.glsl");
     auto uniforms = shadereditor::UniformIntrospectionService {}.discover(shader);
     shadereditor::PreviewRenderer renderer;
     auto session = renderer.updatePreview(shader, "sphere", uniforms);

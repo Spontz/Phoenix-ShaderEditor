@@ -10,6 +10,7 @@ class DiagnosticsState {
     void addInfo(std::string message);
     void addError(std::string message);
     void clearShaderErrors();
+    void clearShaderErrors(const std::string& stage);
     void clear();
     [[nodiscard]] const std::vector<std::string>& messages() const { return messages_; }
     [[nodiscard]] const std::vector<std::string>& shaderErrors() const { return shaderErrors_; }

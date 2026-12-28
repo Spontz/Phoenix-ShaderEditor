@@ -20,7 +20,7 @@ python assets/models/KeyframeSamples/generate_keyframe_samples.py
 
 ## Suggested shaders
 
-Use `assets/shaders/pixel_lighting.glsl` to see the view-dependent specular
+Use `assets/shaders/model_pixel_lighting.glsl` to see the view-dependent specular
 change as the animated camera moves — that highlight is what proves `uCameraPos`
 is tracking the selected camera rather than the free camera.
 

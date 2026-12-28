@@ -7,7 +7,7 @@ recogen las partes principales; el diff completo puede consultarse con
 
 ## 1. El editor volvía al principio al intentar desplazarse
 
-**Síntoma:** al abrir determinados shaders, como `toon_material.glsl`, el
+**Síntoma:** al abrir determinados shaders, como `model_toon_material.glsl`, el
 scroll vertical regresaba arriba y dificultaba la edición.
 
 **Causa:** el texto del documento se comparaba directamente con el texto
@@ -45,10 +45,10 @@ if (text != editorText_) {
 sin salto final, edición y cambio de documento, sin marcar como editada una
 carga intacta.
 
-## 2. `textured.glsl` no usaba la textura del modelo
+## 2. `model_textured.glsl` no usaba la textura del modelo
 
 **Síntoma:** un modelo con textura podía aparecer negro al utilizar
-`textured.glsl`.
+`model_textured.glsl`.
 
 **Causa:** el shader pedía `imageTexture`, mientras que el importador y el
 renderizador exponen la textura difusa del material con el nombre Phoenix

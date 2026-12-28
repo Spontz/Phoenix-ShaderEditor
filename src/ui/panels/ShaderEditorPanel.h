@@ -3,6 +3,7 @@
 #include "app/workspace/WorkspaceController.h"
 
 #include <optional>
+#include <cstddef>
 #include <string>
 
 class TextEditor;
@@ -21,6 +22,7 @@ class ShaderEditorPanel {
   private:
     WorkspaceController& controller_;
     std::optional<std::string> displayedSource_;
+    std::optional<std::size_t> displayedRevision_;
     std::string editorText_;
 };
 }  // namespace shadereditor
