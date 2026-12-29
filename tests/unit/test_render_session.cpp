@@ -1,6 +1,7 @@
 #include "catch2/catch_test_macros.hpp"
 
 #include "editor/ShaderPairDocument.h"
+#include "rendering/geometry/PrimitiveLibrary.h"
 #include "rendering/opengl/PreviewCamera.h"
 #include "rendering/opengl/PreviewRenderer.h"
 #include "rendering/models/AssimpModelLoader.h"
@@ -14,6 +15,24 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+
+TEST_CASE("curved primitive normals point outwards") {
+    const shadereditor::PrimitiveLibrary library;
+    for (const char* id : {"sphere", "cylinder", "torus", "cube"}) {
+        const auto* primitive = library.findById(id);
+        REQUIRE(primitive != nullptr);
+        for (std::size_t i = 0; i < primitive->vertices.size(); i += 3) {
+            const auto& v = primitive->vertices;
+            if (glm::length(glm::cross(v[i + 1] - v[i], v[i + 2] - v[i])) < 1e-6F) continue;  // sphere poles
+            const glm::vec3 centroid = (primitive->vertices[i] + primitive->vertices[i + 1] + primitive->vertices[i + 2]) / 3.0F;
+            // The torus is hollow: measure from the closest point of its ring instead of the origin.
+            const glm::vec3 origin = std::string(id) == "torus"
+                ? glm::normalize(glm::vec3(centroid.x, 0.0F, centroid.z)) * 1.1F
+                : glm::vec3(0.0F);
+            REQUIRE(glm::dot(primitive->normals[i], centroid - origin) > 0.0F);
+        }
+    }
+}
 
 TEST_CASE("model material textures retain separate OpenGL texture units") {
     // This integration test requires a desktop OpenGL context; opt in on a graphics-capable host.

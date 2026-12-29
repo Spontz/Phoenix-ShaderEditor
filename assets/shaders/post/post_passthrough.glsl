@@ -1,5 +1,6 @@
 #type vertex
 #version 460 core
+// Full-screen triangle; uv covers [0, 1] over the image (origin bottom-left).
 layout(location = 0) in vec2 aPos;
 out vec2 uv;
 void main() {
@@ -8,9 +9,11 @@ void main() {
 }
 #type fragment
 #version 460 core
+// Identity filter: shows the scene exactly as rendered. Load it to remove other effects.
 in vec2 uv;
 out vec4 FragColor;
-uniform sampler2D iChannel0;
+uniform sampler2D iChannel0;  // scene color
+
 void main() {
     FragColor = texture(iChannel0, uv);
 }

@@ -13,8 +13,8 @@ layout (location = 6) in vec4 aBoneWeight;
 
 const int MAX_BONES = 100;
 
-uniform mat4 MVP;
-uniform mat4 model;
+uniform mat4 MVP = mat4(1.0);    // engine supplied
+uniform mat4 model = mat4(1.0);  // engine supplied
 // Phoenix uploads bone transforms to a uniform named "gBones" (see Model::Draw).
 uniform mat4 gBones[MAX_BONES];
 
@@ -24,14 +24,17 @@ out vec3 vTangent;
 out vec3 vBiTangent;
 out vec3 vWorldPos;
 
-void main() {
-    mat4 boneTransform = gBones[aBoneID[0]] * aBoneWeight[0];
-    boneTransform     += gBones[aBoneID[1]] * aBoneWeight[1];
-    boneTransform     += gBones[aBoneID[2]] * aBoneWeight[2];
-    boneTransform     += gBones[aBoneID[3]] * aBoneWeight[3];
+// Blends up to four bone matrices; static meshes (no weights) skip the blend.
+mat4 skinMatrix() {
+    if (dot(aBoneWeight, vec4(1.0)) <= 0.0) {
+        return mat4(1.0);
+    }
+    return gBones[aBoneID.x] * aBoneWeight.x + gBones[aBoneID.y] * aBoneWeight.y
+         + gBones[aBoneID.z] * aBoneWeight.z + gBones[aBoneID.w] * aBoneWeight.w;
+}
 
-    float totalWeight = aBoneWeight[0] + aBoneWeight[1] + aBoneWeight[2] + aBoneWeight[3];
-    mat4 skinTransform = totalWeight > 0.0 ? boneTransform : mat4(1.0);
+void main() {
+    mat4 skinTransform = skinMatrix();
     mat3 normalTransform = mat3(model) * mat3(skinTransform);
 
     vec4 skinnedPosition = skinTransform * vec4(aPos, 1.0);
@@ -79,9 +82,9 @@ uniform bool hasPbrTextures = false;
 // baseColorFactor-only materials) have no base color texture at all; sampling an unbound
 // sampler would return garbage/black, so Mat_Kd is used as the albedo in that case instead.
 uniform bool hasDiffuseTexture = false;
-uniform vec3 Mat_Kd = vec3(1.0);
-uniform float metallicFactor = 1.0;
-uniform float roughnessFactor = 1.0;
+uniform vec3 Mat_Kd = vec3(0.8);
+uniform float metallicFactor = 0.0;
+uniform float roughnessFactor = 0.5;
 // glTF's KHR_materials_transmission factor and base alpha (see ModelMaterial::transmissionFactor/
 // opacity); together they drive this fragment's output alpha so glass-like materials (e.g. this
 // car's windshield) render translucent instead of always fully opaque.
@@ -89,6 +92,7 @@ uniform float transmissionFactor = 0.0;
 uniform float materialOpacity = 1.0;
 
 uniform vec3 lightPosition = vec3(3.0, 4.0, 5.0);
+uniform bool directionalLight = true;  // treat lightPosition as a direction
 uniform vec3 lightColor = vec3(1.0, 1.0, 1.0);
 uniform vec3 uCameraPos = vec3(0.0, 0.0, 4.0);
 
@@ -135,7 +139,7 @@ void main() {
         normal = normalize(tbn * tangentNormal);
     }
     vec3 viewDir = normalize(uCameraPos - vWorldPos);
-    vec3 lightDir = normalize(lightPosition - vWorldPos);
+    vec3 lightDir = normalize(directionalLight ? lightPosition : lightPosition - vWorldPos);
     vec3 halfway = normalize(viewDir + lightDir);
 
     vec3 f0 = mix(vec3(0.04), albedo, metallic);

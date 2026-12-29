@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <iostream>
 #include <vector>
 
 namespace {
@@ -26,6 +27,38 @@ shadereditor::ShaderPairDocument postShader(const std::string& fragment) {
         "void main(){uv=aPos*0.5+0.5;gl_Position=vec4(aPos,0,1);}";
     document.fragmentSource = "#version 460 core\nin vec2 uv;out vec4 color;\n" + fragment;
     return document;
+}
+
+bool openGlTestsEnabled() {
+    const char* enabled = std::getenv("SHADEREDITOR_TEST_OPENGL");
+    return enabled != nullptr && std::string(enabled) == "1";
+}
+
+// Hidden core-profile window so renderer tests can issue real GL calls.
+struct HiddenContext {
+    GLFWwindow* window {nullptr};
+    HiddenContext() {
+        REQUIRE(glfwInit() == GLFW_TRUE);
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        window = glfwCreateWindow(64, 64, "renderer test", nullptr, nullptr);
+        REQUIRE(window != nullptr);
+        glfwMakeContextCurrent(window);
+        REQUIRE(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0);
+    }
+    ~HiddenContext() {
+        if (window) glfwDestroyWindow(window);
+        glfwTerminate();
+    }
+};
+
+std::vector<unsigned char> readImage(const shadereditor::RenderSession& session, int width, int height) {
+    std::vector<unsigned char> image(static_cast<std::size_t>(width * height * 4));
+    glBindTexture(GL_TEXTURE_2D, session.previewTextureId);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.data());
+    return image;
 }
 }
 
@@ -95,22 +128,65 @@ TEST_CASE("post-processing documents and uniforms remain independent") {
     REQUIRE(diagnostics.shaderErrors().empty());
 }
 
+TEST_CASE("every bundled shader compiles and renders without OpenGL errors") {
+    if (!openGlTestsEnabled()) return;
+    const HiddenContext context;
+    const auto shaders = std::filesystem::path(SHADEREDITOR_SOURCE_DIR) / "assets" / "shaders";
+    shadereditor::PreviewRenderer renderer;
+    const auto basic = shadereditor::ShaderFileService {}.load(shaders / "model_basic.glsl");
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(shaders)) {
+        if (entry.path().extension() != ".glsl") continue;
+        const bool post = entry.path().parent_path().filename() == "post";
+        const auto document = shadereditor::ShaderFileService {}.load(entry.path());
+        const auto material = post ? basic : document;
+        const auto uniforms = shadereditor::UniformIntrospectionService {}.discover(material);
+        std::string error;
+        if (post) {
+            const bool compiled = renderer.updatePostProcess(document, error);
+            if (!compiled) std::cerr << entry.path() << ": " << error << '\n';
+            REQUIRE(compiled);
+        }
+        auto session = renderer.updatePreview(material, "torus", uniforms);
+        if (session.programStatus != shadereditor::ProgramStatus::Linked) {
+            std::cerr << entry.path() << ": " << session.errorMessage << '\n';
+        }
+        REQUIRE(session.programStatus == shadereditor::ProgramStatus::Linked);
+        session = renderer.renderFrame(material, session, uniforms, 48, 32);
+        REQUIRE(session.frameStatus == shadereditor::FrameStatus::Rendering);
+        REQUIRE(glGetError() == GL_NO_ERROR);
+    }
+}
+
+TEST_CASE("imported materials do not leak onto primitives") {
+    if (!openGlTestsEnabled()) return;
+    const HiddenContext context;
+    const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR) / "assets";
+    const auto mega = shadereditor::ShaderFileService {}.load(root / "shaders" / "model_mega_material.glsl");
+    const auto uniforms = shadereditor::UniformIntrospectionService {}.discover(mega);
+    const auto renderPrimitive = [&](shadereditor::PreviewRenderer& renderer) {
+        auto session = renderer.updatePreview(mega, "sphere", uniforms);
+        session = renderer.renderFrame(mega, session, uniforms, 32, 32);
+        REQUIRE(session.frameStatus == shadereditor::FrameStatus::Rendering);
+        return readImage(session, 32, 32);
+    };
+
+    shadereditor::PreviewRenderer fresh;
+    const auto expected = renderPrimitive(fresh);
+
+    shadereditor::PreviewRenderer renderer;
+    auto model = shadereditor::AssimpModelLoader {}.load(root / "models" / "Fox" / "Fox.glb");
+    REQUIRE(model.success);
+    REQUIRE(renderer.setActiveModel(std::move(model.document)));
+    auto session = renderer.updatePreview(mega, "sphere", uniforms);
+    session.renderTargetKind = shadereditor::RenderTargetKind::Model;
+    session = renderer.renderFrame(mega, session, uniforms, 32, 32);
+    REQUIRE(session.frameStatus == shadereditor::FrameStatus::Rendering);
+    REQUIRE(renderPrimitive(renderer) == expected);
+}
+
 TEST_CASE("post-processing renders identity depth time and filters") {
-    const char* enabled = std::getenv("SHADEREDITOR_TEST_OPENGL");
-    if (enabled == nullptr || std::string(enabled) != "1") return;
-    REQUIRE(glfwInit() == GLFW_TRUE);
-    struct Context {
-        GLFWwindow* window {nullptr};
-        ~Context() { if (window) glfwDestroyWindow(window); glfwTerminate(); }
-    } context;
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    context.window = glfwCreateWindow(64, 64, "post test", nullptr, nullptr);
-    REQUIRE(context.window != nullptr);
-    glfwMakeContextCurrent(context.window);
-    REQUIRE(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0);
+    if (!openGlTestsEnabled()) return;
+    const HiddenContext context;
 
     shadereditor::PreviewRenderer renderer;
     const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
@@ -216,7 +292,7 @@ TEST_CASE("post-processing renders identity depth time and filters") {
     REQUIRE(renderer.updatePostProcess(shadereditor::ShaderFileService {}.load(postAsset("post_depth_contours.glsl")), error));
     const auto contours = render(96, 48);
     std::size_t changedGeometry = 0;
-    std::size_t unchangedGeometry = 0;
+    std::size_t brightLines = 0;
     std::size_t background = 0;
     for (std::size_t i = 0; i < contours.size(); i += 4) {
         REQUIRE(contours[i + 3] == unfiltered[i + 3]);
@@ -225,15 +301,16 @@ TEST_CASE("post-processing renders identity depth time and filters") {
         if (depthMask[i] == 255) {
             ++background;
             REQUIRE(!changed);
-        } else if (changed) {
-            ++changedGeometry;
         } else {
-            ++unchangedGeometry;
+            if (changed) ++changedGeometry;
+            if (contours[i + 2] > 100 && contours[i + 2] > contours[i]) ++brightLines;
         }
     }
     REQUIRE(background > 0);
     REQUIRE(changedGeometry > 0);
-    REQUIRE(unchangedGeometry > 0);
+    // Isolines must be visible even on a small primitive, but not flood it.
+    REQUIRE(brightLines > 0);
+    REQUIRE(brightLines < changedGeometry);
     session.playback.pause();
     session.playback.advance(1.0F);
     REQUIRE(render(96, 48) == contours);
@@ -247,6 +324,16 @@ TEST_CASE("post-processing renders identity depth time and filters") {
     renderer.setPostProcessUniforms({strength});
     REQUIRE(render(96, 48) == unfiltered);
     renderer.setPostProcessUniforms({});
+
+    // Camera built-ins: the sphere (radius 1, camera distance 4) is nearest at distance 3.
+    REQUIRE(renderer.updatePostProcess(postShader(
+        "uniform sampler2D iChannel1; uniform mat4 iProjection; uniform vec2 iSceneDepthRange;"
+        "void main(){float d=texture(iChannel1,uv).r; float dist=iProjection[3][2]/(d*2.0-1.0+iProjection[2][2]);"
+        "color=vec4(dist/8.0, (dist-iSceneDepthRange.x)/(iSceneDepthRange.y-iSceneDepthRange.x), 0, 1);}"), error));
+    const auto distances = render(65, 65);
+    const std::size_t center = (32 * 65 + 32) * 4;
+    REQUIRE(std::abs(static_cast<int>(distances[center]) - 96) <= 2);
+    REQUIRE(distances[center + 1] <= 8);
 
     auto model = shadereditor::AssimpModelLoader {}.load(root / "assets" / "models" / "Fox" / "Fox.glb");
     REQUIRE(model.success);

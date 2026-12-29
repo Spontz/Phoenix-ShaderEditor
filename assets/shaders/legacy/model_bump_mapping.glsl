@@ -9,8 +9,8 @@ layout (location = 2) in vec2 aTexCoords;
 layout (location = 3) in vec3 aTangent;
 layout (location = 4) in vec3 aBiTangent;
 
-uniform mat4 MVP;
-uniform mat4 model;
+uniform mat4 MVP = mat4(1.0);    // engine supplied
+uniform mat4 model = mat4(1.0);  // engine supplied
 
 out vec2 vUv;
 out vec3 vNormal;
@@ -18,6 +18,7 @@ out vec3 vTangent;
 out vec3 vBiTangent;
 out vec3 vWorldPos;
 
+// World-space tangent basis for normal mapping (no skinning).
 void main() {
     vUv = aTexCoords;
     vNormal = normalize(mat3(model) * aNormal);
@@ -48,14 +49,18 @@ uniform sampler2D texture_normal1;
 // screen-space derivative bump so this shader still shows relief on models
 // (or built-in primitives) that only carry a diffuse texture.
 uniform bool hasNormalMap = false;
+uniform bool hasDiffuseTexture = false;
+uniform vec3 Mat_Kd = vec3(0.8);
 
 uniform vec3 lightPosition = vec3(3.0, 4.0, 5.0);
+uniform bool directionalLight = true;  // treat lightPosition as a direction
 uniform vec3 uCameraPos = vec3(0.0, 0.0, 4.0);
 uniform float bumpStrength = 1.0;
 uniform float shininess = 32.0;
 
+// Blinn-Phong with the normal taken from the normal map, or derived from texture luminance.
 void main() {
-    vec4 albedo = texture(texture_diffuse1, vUv);
+    vec4 albedo = hasDiffuseTexture ? texture(texture_diffuse1, vUv) : vec4(Mat_Kd, 1.0);
 
     vec3 normal;
     if (hasNormalMap) {
@@ -73,7 +78,7 @@ void main() {
         normal = normalize(bumped);
     }
 
-    vec3 lightDir = normalize(lightPosition - vWorldPos);
+    vec3 lightDir = normalize(directionalLight ? lightPosition : lightPosition - vWorldPos);
     vec3 viewDir = normalize(uCameraPos - vWorldPos);
     vec3 halfwayDir = normalize(lightDir + viewDir);
 

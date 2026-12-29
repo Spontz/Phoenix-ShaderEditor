@@ -1,5 +1,6 @@
 #type vertex
 #version 460 core
+// Full-screen triangle; uv covers [0, 1] over the image (origin bottom-left).
 layout(location = 0) in vec2 aPos;
 out vec2 uv;
 void main() {
@@ -8,13 +9,18 @@ void main() {
 }
 #type fragment
 #version 460 core
+// Simple color grading: saturation, contrast and a color tint.
 in vec2 uv;
 out vec4 FragColor;
 uniform sampler2D iChannel0;
-uniform vec3 tint = vec3(1.0, 0.8, 0.65);
-uniform float saturation = 0.8;
+uniform vec3 tint = vec3(1.0, 0.86, 0.72);
+uniform float saturation = 0.85;
+uniform float contrast = 1.08;
+
 void main() {
     vec4 source = texture(iChannel0, uv);
     float luminance = dot(source.rgb, vec3(0.2126, 0.7152, 0.0722));
-    FragColor = vec4(mix(vec3(luminance), source.rgb, saturation) * tint, source.a);
+    vec3 color = mix(vec3(luminance), source.rgb, saturation);
+    color = (color - 0.5) * contrast + 0.5;  // contrast pivots around mid gray
+    FragColor = vec4(clamp(color * tint, 0.0, 1.0), source.a);
 }

@@ -1,6 +1,7 @@
 #type vertex
 #version 460 core
 
+// Pencil sketch shading. Vertex stage: skinning plus the normal/position needed for lighting.
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec2 aTexCoords;
@@ -8,8 +9,8 @@ layout (location = 5) in uvec4 aBoneID;
 layout (location = 6) in vec4 aBoneWeight;
 
 const int MAX_BONES = 100;
-uniform mat4 MVP;
-uniform mat4 model;
+uniform mat4 MVP = mat4(1.0);
+uniform mat4 model = mat4(1.0);
 uniform mat4 gBones[MAX_BONES];
 
 out vec2 vUv;
@@ -17,6 +18,7 @@ out vec3 vNormal;
 out vec3 vWorldPos;
 
 void main() {
+    // Only skinned vertices pay for the bone blend.
     mat4 skinTransform = mat4(1.0);
     float totalWeight = dot(aBoneWeight, vec4(1.0));
     if (totalWeight > 0.0) {
@@ -46,6 +48,7 @@ uniform sampler2D texture_diffuse1;
 uniform bool hasDiffuseTexture = false;
 uniform vec3 Mat_Kd = vec3(1.0);
 uniform vec3 lightPosition = vec3(3.0, 4.0, 5.0);
+uniform bool directionalLight = true;  // treat lightPosition as a direction (any scene scale)
 uniform vec3 lightColor = vec3(1.0);
 uniform vec3 uCameraPos = vec3(0.0, 0.0, 4.0);
 // Stroke spacing in pixels, independent of model size and UVs.
@@ -60,10 +63,12 @@ uniform float paperGrain = 0.045;
 uniform float outlineStrength = 0.8;
 uniform float outlineWidth = 0.10;
 
+// Cheap deterministic random value per 2D cell.
 float hash(vec2 point) {
     return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+// Smooth value noise, used to make lines wobble and vary their pressure.
 float noise(vec2 point) {
     vec2 cell = floor(point);
     vec2 blend = fract(point);
@@ -72,6 +77,7 @@ float noise(vec2 point) {
                mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0)), blend.x), blend.y);
 }
 
+// One family of parallel, antialiased, irregular strokes running along `direction`.
 float pencilStroke(vec2 point, vec2 direction, float offset) {
     float roughness = clamp(strokeRoughness, 0.0, 1.0);
     float across = dot(point, direction);
@@ -87,21 +93,25 @@ float pencilStroke(vec2 point, vec2 direction, float offset) {
     return line * graphite * mix(1.0, 0.6 + 0.4 * pressure, roughness);
 }
 
+// Layers more stroke directions as the surface gets darker. Each layer is only evaluated when it
+// is visible, because every stroke needs several noise lookups.
 float crossHatch(vec2 coordinates, float darkness) {
-    float first = pencilStroke(coordinates, vec2(0.866, -0.5), 0.0)
-                * smoothstep(0.02, 0.45, darkness);
-    float second = pencilStroke(coordinates, vec2(0.82, -0.572), 0.45)
-                 * 0.7 * smoothstep(0.45, 0.90, darkness);
-    float third = pencilStroke(coordinates, vec2(0.707, 0.707), 0.2)
-                * 0.5 * smoothstep(0.75, 1.0, darkness);
-    float fourth = pencilStroke(coordinates * 1.5, vec2(0.94, -0.342), 0.7)
-                 * 0.4 * smoothstep(0.85, 1.0, darkness);
-    return 1.0 - (1.0 - first) * (1.0 - second) * (1.0 - third) * (1.0 - fourth);
+    float uncovered = 1.0;
+    float weight = smoothstep(0.02, 0.45, darkness);
+    if (weight > 0.0) uncovered *= 1.0 - pencilStroke(coordinates, vec2(0.866, -0.5), 0.0) * weight;
+    weight = 0.7 * smoothstep(0.45, 0.90, darkness);
+    if (weight > 0.0) uncovered *= 1.0 - pencilStroke(coordinates, vec2(0.82, -0.572), 0.45) * weight;
+    weight = 0.5 * smoothstep(0.75, 1.0, darkness);
+    if (weight > 0.0) uncovered *= 1.0 - pencilStroke(coordinates, vec2(0.707, 0.707), 0.2) * weight;
+    weight = 0.4 * smoothstep(0.85, 1.0, darkness);
+    if (weight > 0.0) uncovered *= 1.0 - pencilStroke(coordinates * 1.5, vec2(0.94, -0.342), 0.7) * weight;
+    return 1.0 - uncovered;
 }
 
 void main() {
+    // Lighting decides how dense the hatching must be.
     vec3 normal = normalize(vNormal);
-    vec3 lightDirection = normalize(lightPosition - vWorldPos);
+    vec3 lightDirection = normalize(directionalLight ? lightPosition : lightPosition - vWorldPos);
     float diffuse = max(dot(normal, lightDirection), 0.0);
     float darkness = 1.0 - diffuse;
 
@@ -110,6 +120,7 @@ void main() {
     float ink = crossHatch(coordinates, darkness);
     ink = clamp(ink * max(hatchStrength, 0.0), 0.0, 1.0);
 
+    // Soft graphite contour where the surface is seen edge-on.
     vec3 viewDirection = normalize(uCameraPos - vWorldPos);
     float facing = abs(dot(normal, viewDirection));
     float edgeWidth = clamp(outlineWidth, 0.001, 0.5);
@@ -121,6 +132,7 @@ void main() {
                    clamp(strokeRoughness, 0.0, 1.0));
     ink = 1.0 - (1.0 - ink) * (1.0 - outline);
 
+    // Compose paper (optionally tinted by the material, with grain) and ink.
     vec3 albedo = hasDiffuseTexture ? texture(texture_diffuse1, vUv).rgb : Mat_Kd;
     vec3 paper = paperColor * mix(vec3(1.0), albedo, clamp(materialTint, 0.0, 1.0));
     float grain = hash(gl_FragCoord.xy) - 0.5;

@@ -1,5 +1,7 @@
 ﻿#include "app/workspace/WorkspaceController.h"
 
+#include "rendering/shaders/PostProcessBuiltIns.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -79,15 +81,11 @@ bool WorkspaceController::updateActiveShader() {
     diagnostics_.clearShaderErrors("Post-processing");
     auto uniforms = introspectionService_.discover(postEditorState_.document(), true);
     const auto validateBuiltIn = [&](const UniformDefinition& uniform) {
-        const char* required = nullptr;
-        if (uniform.name == "iChannel0" || uniform.name == "iChannel1") required = "sampler2D";
-        else if (uniform.name == "iResolution") required = "vec3";
-        else if (uniform.name == "iTime") required = "float";
-        if (required != nullptr) {
-            if (uniform.kind != required || uniform.isArray) {
-                diagnostics_.addError("Post-processing: uniform " + uniform.name + " must be a non-array " + required + ".");
-                return false;
-            }
+        const PostProcessBuiltIn* builtIn = findPostProcessBuiltIn(uniform.name);
+        if (builtIn != nullptr && (uniform.kind != builtIn->glslType || uniform.isArray)) {
+            diagnostics_.addError("Post-processing: uniform " + uniform.name + " must be a non-array " +
+                                  std::string(builtIn->glslType) + ".");
+            return false;
         }
         return true;
     };
@@ -99,8 +97,7 @@ bool WorkspaceController::updateActiveShader() {
     }
     for (auto& uniform : uniforms) {
         if (!validateBuiltIn(uniform)) return false;
-        if (uniform.name == "iChannel0" || uniform.name == "iChannel1" ||
-            uniform.name == "iResolution" || uniform.name == "iTime") {
+        if (findPostProcessBuiltIn(uniform.name) != nullptr) {
             uniform.provenance = UniformProvenance::PhoenixAuto;
             uniform.editable = false;
         }
@@ -232,10 +229,6 @@ bool WorkspaceController::openModel(const std::filesystem::path& modelPath) {
         modelInfo_ = ModelInfoSummary {};
         return false;
     }
-    // Capture the bounding radius before the document is moved into previewRenderer_, so the
-    // preview camera can be reframed proportionally to this model's actual size.
-    const float boundingRadius = result.document.boundingRadius();
-    const glm::vec3 boundsCenter = result.document.boundsCenter();
     // Built while the document is still owned here, so the "Model info" panel reflects exactly
     // what was imported without needing a second Assimp parse.
     ModelInfoSummary summary = buildModelInfoSummary(result.document);
@@ -245,6 +238,9 @@ bool WorkspaceController::openModel(const std::filesystem::path& modelPath) {
         return false;
     }
     modelInfo_ = std::move(summary);
+    // Frame the camera on the model as it is actually drawn.
+    const float boundingRadius = previewRenderer_.activeModelBoundingRadius();
+    const glm::vec3 boundsCenter = previewRenderer_.activeModelBoundsCenter();
 
     // Preserve the primitives' shared manual texture set before it gets cleared below, so
     // switching back to a primitive later (selectPrimitive()) can restore it.

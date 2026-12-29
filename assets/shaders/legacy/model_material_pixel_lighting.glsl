@@ -11,8 +11,8 @@ layout (location = 2) in vec2 aTexCoords;
 layout (location = 3) in vec3 aTangent;
 layout (location = 4) in vec3 aBiTangent;
 
-uniform mat4 MVP;
-uniform mat4 model;
+uniform mat4 MVP = mat4(1.0);    // engine supplied
+uniform mat4 model = mat4(1.0);  // engine supplied
 
 out vec3 vNormal;
 out vec3 vWorldPos;
@@ -38,15 +38,16 @@ in vec3 vWorldPos;
 // Per-mesh material colors, uploaded by the engine using Phoenix's exact uniform names
 // (see Mesh::setMaterialShaderVars). No textures are sampled: shading comes entirely from
 // these material properties.
-uniform vec3 Mat_Ka;                        // ambient color
+uniform vec3 Mat_Ka = vec3(0.05);           // ambient color
 uniform vec3 Mat_Kd = vec3(0.8, 0.8, 0.8);  // diffuse color
-uniform vec3 Mat_Ks;                        // specular color
-uniform float Mat_KsStrenght;               // specular exponent (shininess)
+uniform vec3 Mat_Ks = vec3(0.3);            // specular color
+uniform float Mat_KsStrenght = 32.0;        // specular exponent (shininess)
 
 // Engine-provided position of the active camera (free camera or selected scene camera).
-uniform vec3 uCameraPos;
+uniform vec3 uCameraPos = vec3(0.0, 0.0, 4.0);
 
 uniform vec3 lightPosition = vec3(3.0, 4.0, 5.0);
+uniform bool directionalLight = true;  // treat lightPosition as a direction
 uniform vec3 lightColor = vec3(1.0, 1.0, 1.0);
 uniform float ambientStrength = 1.0;
 
@@ -54,7 +55,7 @@ void main() {
     // Per-pixel (Blinn-Phong) lighting: every term below is evaluated per fragment rather than
     // interpolated from the vertices, so highlights stay tight even on low-poly meshes.
     vec3 normal = normalize(vNormal);
-    vec3 lightDir = normalize(lightPosition - vWorldPos);
+    vec3 lightDir = normalize(directionalLight ? lightPosition : lightPosition - vWorldPos);
     vec3 viewDir = normalize(uCameraPos - vWorldPos);
     vec3 halfwayDir = normalize(lightDir + viewDir);
 
