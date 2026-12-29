@@ -1,6 +1,6 @@
 # Implementation Plan: Mega Shader de Materiales Assimp (PBR + Bones + 1 Luz)
 
-**Branch**: `008-mega-shader-pbr-lighting` | **Date**: 2026-09-09 | **Spec**: [spec.md](/specs/008-mega-shader-pbr-lighting/spec.md)
+**Branch**: `008-mega-shader-pbr-lighting` | **Date**: 2026-09-09 | **Spec**: [spec.md](spec.md)
 **Input**: Feature specification from `/specs/008-mega-shader-pbr-lighting/spec.md`
 
 ## Summary

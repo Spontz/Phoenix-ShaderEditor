@@ -56,6 +56,8 @@ tool panels in a dockable Dear ImGui layout.
     size), `P` plays or pauses, `Esc` or `F` leaves
   - Starting from a model camera continues from its current view with the free
     camera; leaving keeps the view and orbits around the surface you look at
+  - Requirements and limitations are recorded in the archived specification for
+    [camera navigation](specs/archive/013-camera-navigation-roadster/spec.md)
 - GLM-based math pipeline for preview transforms and uniform upload
 - Phoenix-compatible engine-provided shader uniforms and vertex attributes
 - Commented bundled shaders with default values for their editable uniforms:
@@ -88,6 +90,10 @@ See the [archived specification](specs/archive/010-editor-search-replace/spec.md
 for requirements and verification limitations.
 
 ### Material and post-processing shaders
+
+Requirements and verification limitations are recorded in the archived
+specifications for the [two-pass preview](specs/archive/011-post-processing/spec.md)
+and the [depth effects and showcase](specs/archive/012-depth-effects-showcase/spec.md).
 
 The **Material** tab edits the shader used to draw the primitive or imported
 model. The **Post-processing** tab edits a separate shader applied to the

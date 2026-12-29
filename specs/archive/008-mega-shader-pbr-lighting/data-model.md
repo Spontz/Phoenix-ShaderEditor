@@ -69,5 +69,5 @@ para que el motor pueda subir los mismos uniforms sin lógica condicional por sh
 
 ## Catálogo de shaders (entidad documental)
 
-Ver [contracts/shader-catalog.md](/specs/008-mega-shader-pbr-lighting/contracts/shader-catalog.md)
+Ver [contracts/shader-catalog.md](contracts/shader-catalog.md)
 para la tabla completa por archivo (categoría, soporte de bones, PBR/clásico, mapas admitidos).

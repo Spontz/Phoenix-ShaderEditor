@@ -1,6 +1,7 @@
 # Specification: Two-pass shader preview
 
-**Status:** Implemented; manual desktop verification pending
+**Status:** Closed — implemented, with manual desktop verification outstanding  
+**Closed:** 2026-12-29
 
 The post-processing inputs and examples were later extended by
 [012 depth effects and showcase](../012-depth-effects-showcase/spec.md).

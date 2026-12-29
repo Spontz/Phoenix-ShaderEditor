@@ -6,7 +6,7 @@ File: `Fox.glb` (binary glTF, ~159 KB), commit `9429648735279342b4c32b8745f79041
 Used by ShaderEditor as a small sample asset to exercise Assimp model import,
 skeletal animation (`gBones`), and diffuse-texture binding
 (`texture_diffuse1`) — see spec
-[004-editor-refinements-phoenix-vars-assimp](/C:/CODE/ShaderEditor-AI/specs/004-editor-refinements-phoenix-vars-assimp/spec.md).
+[004-editor-refinements-phoenix-vars-assimp](../../../specs/archive/004-editor-refinements-phoenix-vars-assimp/spec.md).
 
 Contains three animation clips driving the same skeleton: Survey, Walk, Run.
 

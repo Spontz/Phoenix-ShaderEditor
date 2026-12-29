@@ -20,7 +20,7 @@
   Cook-Torrance (GGX + Smith + Fresnel) y tone mapping Reinhard + gamma. No soporta ambient
   occlusion ni un modo "solo color de material sin ninguna textura" explícito (usa `Mat_Kd` como
   fallback de albedo, pero no hay fallback dedicado para specular/ambient sin PBR).
-- `ModelMaterial` ([ModelDocument.h](/src/rendering/models/ModelDocument.h:55)) ya modela los
+- `ModelMaterial` ([ModelDocument.h](../../../src/rendering/models/ModelDocument.h)) ya modela los
   flags de presencia por tipo de mapa (`hasDiffuseTexture`, `hasPbrTextures`, `hasNormalMap`,
   `hasEmissiveTexture`) y los factores/colores Phoenix (`Mat_Ka`/`Mat_Kd`/`Mat_Ks`/
   `Mat_KsStrenght`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `transmissionFactor`,
@@ -30,7 +30,7 @@
   `texture_emissive1`); Assimp expone más tipos que actualmente no se cargan (p.ej.
   `aiTextureType_AMBIENT_OCCLUSION`, `aiTextureType_LIGHTMAP`, `aiTextureType_SHEEN`,
   `aiTextureType_SPECULAR`, `aiTextureType_HEIGHT`/displacement clásico no-PBR).
-- `PreviewRenderer` ([PreviewRenderer.cpp](/src/rendering/opengl/PreviewRenderer.cpp)) renderiza
+- `PreviewRenderer` ([PreviewRenderer.cpp](../../../src/rendering/opengl/PreviewRenderer.cpp)) renderiza
   con **un único framebuffer offscreen** (`ensureFramebuffer`: una textura de color +
   renderbuffer depth/stencil combinado) y **una sola pasada de dibujo por frame** (no hay
   depth-prepass, ni G-Buffer, ni MRT/`glDrawBuffers` con múltiples destinos). Además, el adjunto

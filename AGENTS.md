@@ -39,6 +39,7 @@ C++20: Follow standard conventions. Documentation and code comments are written 
 
 ## Recent Changes
 
+- 013-camera-navigation-roadster: turntable orbit, axis gizmo, fly mode, roadster fixes and cockpit
 - 012-depth-effects-showcase: depth/camera post inputs, SSAO and new effects, debug shaders, showcase models
 - 011-post-processing: two-pass material and post-processing preview
 - 001-shader-editor: Added C++20 + OpenGL, GLFW, Dear ImGui, GLM, glad, native file dialogs

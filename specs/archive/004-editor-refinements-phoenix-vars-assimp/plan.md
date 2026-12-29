@@ -1,13 +1,13 @@
 # Implementation Plan: Editor Menu Refinements, Phoenix Auto-Uniforms, and Assimp Model Import
 
-**Branch**: `004-editor-refinements-phoenix-vars-assimp` | **Date**: 2026-09-07 | **Spec**: [spec.md](/C:/CODE/ShaderEditor-AI/specs/004-editor-refinements-phoenix-vars-assimp/spec.md)
+**Branch**: `004-editor-refinements-phoenix-vars-assimp` | **Date**: 2026-09-07 | **Spec**: [spec.md](spec.md)
 **Input**: Feature specification from `/specs/004-editor-refinements-phoenix-vars-assimp/spec.md`
 
 **Note**: This template is filled in by the `/speckit.plan` command. See `.specify/templates/plan-template.md` for the execution workflow.
 
 **Phoenix Reference Commit**: `Spontz/Phoenix` @
 [`75aff215bfb6ee8d18d6c1967e0635ab49eb9c2d`](https://github.com/Spontz/Phoenix/commit/75aff215bfb6ee8d18d6c1967e0635ab49eb9c2d)
-(tag `v4.2.4`, 2026-08-27). See [research.md](/C:/CODE/ShaderEditor-AI/specs/004-editor-refinements-phoenix-vars-assimp/research.md)
+(tag `v4.2.4`, 2026-08-27). See [research.md](research.md)
 section 5 for the exact files consulted. If Phoenix is updated later, diff
 those files against the new revision before extending this feature further.
 

@@ -1,8 +1,11 @@
 # Specification: Depth effects, debug shaders and showcase models
 
-**Status:** Implemented; manual desktop verification pending
+**Status:** Closed — implemented, with manual desktop verification outstanding  
+**Closed:** 2026-12-29
 
 Extends [011 two-pass shader preview](../011-post-processing/spec.md).
+Camera navigation and the roadster were later extended by
+[013](../013-camera-navigation-roadster/spec.md).
 
 ## Goal
 
