@@ -159,6 +159,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         beginModelFrame(program_, width, height, session.backgroundColor);
         // One camera drives the scene pass and the post pass of this frame.
         const ResolvedCamera camera = resolveActiveCamera(session);
+        session.viewMatrix = camera.view;
         uploadMeshTransforms(program_, camera, previewCamera_.modelMatrix(session.interactionState));
         const int firstMaterialTextureUnit = applyUniforms(program_, session, uniforms);
         // The animator recomputes bone transforms fresh every frame from the current playback
@@ -261,6 +262,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
 
     renderPrimitive(*primitive, program_, width, height, session.backgroundColor);
     const ResolvedCamera camera = resolveActiveCamera(session);
+    session.viewMatrix = camera.view;
     uploadMeshTransforms(program_, camera, previewCamera_.modelMatrix(session.interactionState));
     applyUniforms(program_, session, uniforms);
     applyPrimitiveMaterial(uniforms);

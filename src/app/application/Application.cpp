@@ -1,4 +1,5 @@
 #include "app/application/Application.h"
+#include "ui/panels/ViewGizmo.h"
 
 #include <shadereditor_version.h>
 
@@ -919,7 +920,18 @@ void Application::drawRenderViewWindow() {
                          ImVec2(static_cast<float>(previewWidth), static_cast<float>(previewHeight)),
                          ImVec2(0.0F, 1.0F),
                          ImVec2(1.0F, 0.0F));
-            if (ImGui::IsItemHovered()) {
+            const bool imageHovered = ImGui::IsItemHovered();
+            const bool sceneCamera = session.renderTargetKind == RenderTargetKind::Model && session.activeCameraIndex >= 0;
+            const ViewGizmoAction gizmo = drawViewGizmo(
+                session.viewMatrix, ImGui::GetItemRectMin(),
+                ImVec2(static_cast<float>(previewWidth), static_cast<float>(previewHeight)), !sceneCamera);
+            if (gizmo.lookFrom) {
+                renderViewPanel_.lookFrom(*gizmo.lookFrom);
+            }
+            if (gizmo.orbitDelta != glm::vec2(0.0F)) {
+                renderViewPanel_.orbit(gizmo.orbitDelta * 0.01F);
+            }
+            if (imageHovered && !gizmo.hovered) {
                 const ImVec2 dragDelta = ImGui::GetIO().MouseDelta;
                 const float wheelDelta = ImGui::GetIO().MouseWheel;
                 if (wheelDelta != 0.0F) {
@@ -936,7 +948,7 @@ void Application::drawRenderViewWindow() {
         } else {
             ImGui::Dummy(ImVec2(static_cast<float>(previewWidth), static_cast<float>(previewHeight)));
         }
-        ImGui::TextUnformatted("Left drag: orbit | Right drag: pan");
+        ImGui::TextUnformatted("Left drag: orbit | Right drag: pan | Wheel: zoom | Click a gizmo axis to view from it");
     }
     ImGui::End();
 }

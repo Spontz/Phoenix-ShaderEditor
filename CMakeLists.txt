@@ -93,6 +93,7 @@ add_library(shader_editor_core STATIC
     src/ui/dockspace/DockspaceHost.cpp
     src/ui/panels/DiagnosticsPanel.cpp
     src/ui/panels/RenderViewPanel.cpp
+    src/ui/panels/ViewGizmo.cpp
     src/ui/panels/ModelInfoPanel.cpp
     src/ui/panels/ShaderEditorPanel.cpp
     src/ui/panels/ShaderErrorsPanel.cpp

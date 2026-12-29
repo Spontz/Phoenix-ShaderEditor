@@ -15,6 +15,7 @@ class RenderViewPanel {
     void choosePrimitive(const std::string& primitiveId);
     void orbit(const glm::vec2& delta);
     void pan(const glm::vec2& delta);
+    void lookFrom(const glm::vec3& direction) { controller_.lookFrom(direction); }
     void zoom(float wheelDelta);
     void resetView();
     const RenderSession& renderPreview(int width, int height);

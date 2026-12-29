@@ -8,12 +8,17 @@
 
 #include <cmath>
 
-TEST_CASE("preview interaction state clamps orbit and accumulates pan") {
+namespace {
+// Position of a world point on screen (x right, y up) as the free camera sees it.
+glm::vec3 seen(const shadereditor::PreviewInteractionState& state, const glm::vec3& point) {
+    return glm::vec3(shadereditor::PreviewCamera {}.view(state) * glm::vec4(point, 1.0F));
+}
+}
+
+TEST_CASE("preview interaction state accumulates pan") {
     shadereditor::PreviewInteractionState state;
-    state.orbit({0.5F, 10.0F});
     state.pan({1.0F, 2.0F});
 
-    REQUIRE(state.orbitAngles.y <= 1.4F);
     REQUIRE(state.panOffset.x == -1.0F);
     REQUIRE(state.panOffset.y == 2.0F);
 }
@@ -46,24 +51,49 @@ TEST_CASE("panning moves the camera without displacing the model matrix") {
     REQUIRE(camera.modelMatrix(state) == glm::mat4(1.0F));
 }
 
-TEST_CASE("orbiting the camera frames the scene exactly as rotating the scene used to") {
-    shadereditor::PreviewInteractionState state;
-    shadereditor::PreviewCamera camera;
-    state.orbit({0.7F, 0.3F});
+TEST_CASE("dragging tilts and pans towards the screen from any orbit angle") {
+    // Front, sides, behind, above the pole and upside down.
+    const glm::vec2 angles[] = {{0.0F, 0.0F}, {1.57F, 0.0F}, {3.14F, 0.0F}, {-2.2F, 0.6F}, {0.8F, 2.5F}, {3.0F, -2.8F}};
+    for (const auto& start : angles) {
+        shadereditor::PreviewInteractionState state;
+        state.orbitAngles = start;
+        // A point of the object facing the camera.
+        const glm::vec3 front = state.orientation() * glm::vec3(0.0F, 0.0F, 1.0F);
+        const glm::vec3 before = seen(state, front);
 
-    // Reference: the previous behaviour rotated geometry by this matrix in front of a fixed eye.
-    glm::mat4 legacyModel = glm::mat4(1.0F);
-    legacyModel = glm::rotate(legacyModel, state.orbitAngles.x, glm::vec3(0.0F, 1.0F, 0.0F));
-    legacyModel = glm::rotate(legacyModel, state.orbitAngles.y, glm::vec3(1.0F, 0.0F, 0.0F));
-    const glm::mat4 legacyView = glm::lookAt(glm::vec3(0.0F, 0.0F, state.cameraDistance), glm::vec3(0.0F),
-                                             glm::vec3(0.0F, 1.0F, 0.0F));
+        auto dragged = state;
+        dragged.orbit({0.0F, 0.1F});  // mouse down
+        REQUIRE(seen(dragged, front).y < before.y - 0.05F);
 
-    const glm::vec4 point(1.3F, -0.4F, 0.9F, 1.0F);
-    const glm::vec4 expected = legacyView * legacyModel * point;
-    const glm::vec4 actual = camera.view(state) * camera.modelMatrix(state) * point;
+        dragged = state;
+        dragged.orbit({0.1F, 0.0F});  // mouse right
+        REQUIRE(seen(dragged, front).x > before.x);
 
-    for (int i = 0; i < 4; ++i) {
-        REQUIRE(std::abs(expected[i] - actual[i]) < 1e-4F);
+        dragged = state;
+        dragged.pan({0.5F, 0.0F});  // the scene follows the cursor
+        REQUIRE(std::abs(seen(dragged, front).x - before.x - 0.5F) < 1e-4F);
+        dragged = state;
+        dragged.pan({0.0F, 0.5F});
+        REQUIRE(std::abs(seen(dragged, front).y - before.y + 0.5F) < 1e-4F);
+
+        // Turntable: the camera never rolls.
+        REQUIRE(std::abs((state.orientation() * glm::vec3(1.0F, 0.0F, 0.0F)).y) < 1e-5F);
+    }
+}
+
+TEST_CASE("gizmo axes view the target from the chosen world direction") {
+    const glm::vec3 axes[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const auto& axis : axes) {
+        shadereditor::PreviewInteractionState state;
+        state.orbit({0.7F, 0.4F});
+        state.lookFrom(axis);
+        const shadereditor::PreviewCamera camera;
+        REQUIRE(glm::distance(camera.position(state), axis * state.cameraDistance) < 1e-4F);
+        // The top and bottom views still orbit horizontally in the cursor direction.
+        const glm::vec3 front = state.orientation() * glm::vec3(0.0F, 0.0F, 1.0F);
+        const float before = seen(state, front).x;
+        state.orbit({0.1F, 0.1F});
+        REQUIRE(seen(state, front).x >= before - 1e-4F);
     }
 }
 

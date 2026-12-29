@@ -53,6 +53,8 @@ class WorkspaceController {
     void applyUniform(const std::string& name, UniformValue value);
     void orbitPreview(const glm::vec2& delta);
     void panPreview(const glm::vec2& delta);
+    // Snaps the free camera to view the target from a world axis (navigation gizmo).
+    void lookFrom(const glm::vec3& direction);
     void zoomPreview(float wheelDelta);
     void resetPreviewInteraction();
 

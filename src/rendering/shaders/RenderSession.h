@@ -5,6 +5,7 @@
 #include "rendering/models/SkeletalAnimator.h"
 #include "rendering/shaders/UniformDefinition.h"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
 #include <cmath>
@@ -78,6 +79,8 @@ struct RenderSession {
     float displayFps {0.0F};
     glm::vec4 backgroundColor {0.09F, 0.10F, 0.13F, 1.0F};
     PreviewInteractionState interactionState;
+    // View matrix of the camera that drew the last frame; orients the navigation gizmo.
+    glm::mat4 viewMatrix {1.0F};
     // Which kind of geometry the preview renders; Primitive keeps today's behavior unchanged.
     RenderTargetKind renderTargetKind {RenderTargetKind::Primitive};
     // Identifier (source file path/stem) of the currently loaded model, meaningful only when

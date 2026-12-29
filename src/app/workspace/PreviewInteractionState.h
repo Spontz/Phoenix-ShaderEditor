@@ -1,5 +1,6 @@
 #pragma once
 
+#include <glm/gtc/quaternion.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
@@ -17,8 +18,13 @@ struct PreviewInteractionState {
     // orbited, panned and zoomed comfortably instead of being stuck with primitive-tuned values.
     float sceneScale {1.0F};
 
+    // World rotation of the free camera built from orbitAngles (x = yaw, y = pitch).
+    [[nodiscard]] glm::quat orientation() const;
+
     // Left-drag rotates the preview.
     void orbit(const glm::vec2& delta);
+    // Views the target from the given world direction (e.g. +Y for a top view).
+    void lookFrom(const glm::vec3& direction);
     // Right-drag shifts the framing without changing orbit; magnitude scales with sceneScale.
     void pan(const glm::vec2& delta);
     // Mouse-wheel zoom changes the camera distance while preserving the target; the min/max

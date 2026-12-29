@@ -319,6 +319,13 @@ void WorkspaceController::orbitPreview(const glm::vec2& delta) {
     renderSession_.interactionState.orbit(delta);
 }
 
+void WorkspaceController::lookFrom(const glm::vec3& direction) {
+    if (usingSceneCamera()) {
+        return;
+    }
+    renderSession_.interactionState.lookFrom(direction);
+}
+
 void WorkspaceController::panPreview(const glm::vec2& delta) {
     if (usingSceneCamera()) {
         return;

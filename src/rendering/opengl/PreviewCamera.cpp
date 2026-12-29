@@ -6,24 +6,12 @@
 #include <glm/vec3.hpp>
 
 namespace shadereditor {
-namespace {
 // Orbit moves the free camera around the target; it must never touch the model matrix, because
 // objects have to stay at the transform authored in the file. Baking orbit into the model would
 // also leak the free-camera framing into scene cameras, which share those object transforms.
-glm::mat4 orbitRotation(const PreviewInteractionState& interactionState) {
-    glm::mat4 rotation = glm::mat4(1.0F);
-    rotation = glm::rotate(rotation, interactionState.orbitAngles.x, glm::vec3(0.0F, 1.0F, 0.0F));
-    rotation = glm::rotate(rotation, interactionState.orbitAngles.y, glm::vec3(1.0F, 0.0F, 0.0F));
-    // A pure rotation's inverse is its transpose; orbiting the camera by the inverse keeps the drag
-    // direction users already expect from when the rotation was applied to the scene instead.
-    return glm::transpose(rotation);
-}
-}  // namespace
-
 glm::vec3 PreviewCamera::position(const PreviewInteractionState& interactionState) const {
-    const glm::vec3 offset =
-        glm::vec3(orbitRotation(interactionState) * glm::vec4(0.0F, 0.0F, interactionState.cameraDistance, 0.0F));
-    return interactionState.panOffset + offset;
+    return interactionState.panOffset
+         + interactionState.orientation() * glm::vec3(0.0F, 0.0F, interactionState.cameraDistance);
 }
 
 glm::mat4 PreviewCamera::modelMatrix(const PreviewInteractionState& interactionState) const {
@@ -36,7 +24,8 @@ glm::mat4 PreviewCamera::view(const PreviewInteractionState& interactionState) c
     // Orbit swings the camera around the preview target; pan slides that target across the scene.
     const glm::vec3 target = interactionState.panOffset;
     const glm::vec3 eye = position(interactionState);
-    const glm::vec3 up = glm::vec3(orbitRotation(interactionState) * glm::vec4(0.0F, 1.0F, 0.0F, 0.0F));
+    // The camera's own up axis, so looking straight down or upside down stays well defined.
+    const glm::vec3 up = interactionState.orientation() * glm::vec3(0.0F, 1.0F, 0.0F);
     return glm::lookAt(eye, target, up);
 }
 

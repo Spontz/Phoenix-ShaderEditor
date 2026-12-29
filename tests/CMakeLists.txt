@@ -13,6 +13,7 @@ add_executable(shader_editor_tests
     unit/test_skeletal_animator.cpp
     unit/test_text_editor.cpp
     unit/test_uniform_introspection.cpp
+    unit/test_view_gizmo.cpp
     unit/test_workspace_models.cpp
 )
 

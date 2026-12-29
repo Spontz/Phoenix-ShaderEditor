@@ -40,9 +40,14 @@ tool panels in a dockable Dear ImGui layout.
 - 4x MSAA on the scene pass and mipmapped, anisotropically filtered model textures
 - Editable runtime uniforms including `float`, `int`, `bool`, `vec2`, `vec3`,
   `vec4`, `mat2`, `mat3`, `mat4`, and `sampler2D`
-- Mouse-driven preview navigation
-  - Left drag: orbit the free camera around the scene
-  - Right drag: pan the free camera
+- Mouse-driven preview navigation, like Blender's turntable
+  - Left drag: orbit the free camera (horizontal around the world up axis,
+    vertical around the camera's own horizontal axis, so the horizon stays level)
+  - Right drag: pan the free camera along the screen axes
+  - Mouse wheel: zoom
+  - Navigation gizmo in the top-right corner of the Render image: shows the
+    world axes (Y up, as in shaders); click an axis to view from it (click the
+    facing axis to flip), or drag the gizmo to orbit
   - `Reset View`: restore the default framing
 - GLM-based math pipeline for preview transforms and uniform upload
 - Phoenix-compatible engine-provided shader uniforms and vertex attributes
@@ -470,6 +475,10 @@ the Debug target before starting the application.
 7. Drag with the mouse over the preview:
    - Left button: orbit
    - Right button: pan
+   - Wheel: zoom
+
+   Use the axis gizmo in the top-right corner for front, side or top views. With
+   a model camera selected, the gizmo only shows its orientation.
 8. To filter the whole image, switch to the `Post-processing` tab, open a
    `post/post_*.glsl` file and press `Update Shader`. Open
    `post_passthrough.glsl` to remove the effect.
