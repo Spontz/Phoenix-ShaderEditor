@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/workspace/DiagnosticsState.h"
+#include "app/workspace/FlyInput.h"
 #include "app/workspace/PlaybackClockState.h"
 #include "app/workspace/PreviewInteractionState.h"
 #include "app/workspace/UniformState.h"
@@ -27,6 +28,7 @@ namespace shadereditor {
 class WorkspaceController {
   public:
     explicit WorkspaceController(DiagnosticsState& diagnostics);
+    void releaseOpenGlResources() { previewRenderer_.releaseOpenGlResources(); }
 
     // File operations update the active document and rebuild dependent state when possible.
     bool openShader(const std::filesystem::path& shaderPath);
@@ -40,6 +42,10 @@ class WorkspaceController {
     void discardUnsavedChanges();
     // updateShaders refreshes the logical render session; actual drawing happens on demand.
     bool updateShaders();
+    bool updateActiveShader();
+    bool openPostProcessShader(const std::filesystem::path& shaderPath);
+    void setEditingPostProcess(bool post) { editingPostProcess_ = post; }
+    [[nodiscard]] bool editingPostProcess() const { return editingPostProcess_; }
     // Advances the playback clock (by the real time elapsed since the previous call) and renders.
     const RenderSession& renderPreview(int width, int height);
     bool handleKeyChord(const std::string& chord);
@@ -48,8 +54,18 @@ class WorkspaceController {
     void applyUniform(const std::string& name, UniformValue value);
     void orbitPreview(const glm::vec2& delta);
     void panPreview(const glm::vec2& delta);
+    // Snaps the free camera to view the target from a world axis (navigation gizmo).
+    void lookFrom(const glm::vec3& direction);
     void zoomPreview(float wheelDelta);
     void resetPreviewInteraction();
+
+    // Fly mode: first person navigation of the free camera. Starting it from a scene camera
+    // takes over that camera's view; orbit, pan, zoom and the gizmo are ignored meanwhile.
+    void enterFlyMode();
+    void updateFlyMode(const FlyInput& input);
+    // Leaves the camera in place and moves the orbit pivot to the surface being looked at.
+    void exitFlyMode();
+    [[nodiscard]] bool flying() const { return flying_; }
 
     // Playback transport controls for Phoenix's time-based auto-uniforms ("t"/"tend"/"beat").
     void playPreview();
@@ -97,9 +113,11 @@ class WorkspaceController {
     // cleared when a load fails, so the "Model info" panel never shows stale or partial data.
     [[nodiscard]] const ModelInfoSummary& modelInfo() const { return modelInfo_; }
 
-    [[nodiscard]] ShaderEditorState& editorState() { return editorState_; }
-    [[nodiscard]] const ShaderEditorState& editorState() const { return editorState_; }
-    [[nodiscard]] const UniformState& uniformState() const { return uniformState_; }
+    [[nodiscard]] ShaderEditorState& editorState() { return editingPostProcess_ ? postEditorState_ : editorState_; }
+    [[nodiscard]] const ShaderEditorState& editorState() const { return editingPostProcess_ ? postEditorState_ : editorState_; }
+    [[nodiscard]] const ShaderEditorState& materialEditorState() const { return editorState_; }
+    [[nodiscard]] const ShaderEditorState& postEditorState() const { return postEditorState_; }
+    [[nodiscard]] const UniformState& uniformState() const { return editingPostProcess_ ? postUniformState_ : uniformState_; }
     [[nodiscard]] const RenderSession& renderSession() const { return renderSession_; }
 
   private:
@@ -110,14 +128,20 @@ class WorkspaceController {
     [[nodiscard]] bool usingSceneCamera() const {
         return renderSession_.renderTargetKind == RenderTargetKind::Model && renderSession_.activeCameraIndex >= 0;
     }
+    // Orbit/pan/zoom/reset do not apply while a scene camera or fly mode drives the view.
+    [[nodiscard]] bool freeCameraLocked() const { return usingSceneCamera() || flying_; }
 
+    bool flying_ {false};
     DiagnosticsState& diagnostics_;
     ShaderFileService fileService_;
     UniformIntrospectionService introspectionService_;
     PreviewRenderer previewRenderer_;
     AssimpModelLoader modelLoader_;
     ShaderEditorState editorState_;
+    ShaderEditorState postEditorState_;
     UniformState uniformState_;
+    UniformState postUniformState_;
+    bool editingPostProcess_ {false};
     RenderSession renderSession_;
     ModelInfoSummary modelInfo_;
     PlaybackClockState playbackClock_;

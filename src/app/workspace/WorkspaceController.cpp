@@ -1,5 +1,7 @@
 ﻿#include "app/workspace/WorkspaceController.h"
 
+#include "rendering/shaders/PostProcessBuiltIns.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -7,10 +9,25 @@ namespace shadereditor {
 WorkspaceController::WorkspaceController(DiagnosticsState& diagnostics) : diagnostics_(diagnostics) {}
 
 bool WorkspaceController::openShader(const std::filesystem::path& shaderPath) {
+    if (editingPostProcess_) return openPostProcessShader(shaderPath);
     try {
         editorState_.attachDocument(fileService_.load(shaderPath));
         diagnostics_.addInfo("Loaded Phoenix shader.");
         return updateShaders();
+    } catch (const std::exception& ex) {
+        diagnostics_.addError(ex.what());
+        return false;
+    }
+}
+bool WorkspaceController::openPostProcessShader(const std::filesystem::path& shaderPath) {
+    try {
+        postEditorState_.attachDocument(fileService_.load(shaderPath));
+        diagnostics_.addInfo("Loaded post-processing shader.");
+        const bool previous = editingPostProcess_;
+        editingPostProcess_ = true;
+        const bool result = updateActiveShader();
+        editingPostProcess_ = previous;
+        return result;
     } catch (const std::exception& ex) {
         diagnostics_.addError(ex.what());
         return false;
@@ -37,7 +54,7 @@ bool WorkspaceController::openFragmentShader(const std::filesystem::path& shader
 }
 bool WorkspaceController::saveShaders() {
     try {
-        fileService_.save(editorState_.document());
+        fileService_.save(editorState().document());
         diagnostics_.addInfo("Saved shader pair.");
         return true;
     } catch (const std::exception& ex) {
@@ -46,11 +63,11 @@ bool WorkspaceController::saveShaders() {
     }
 }
 
-void WorkspaceController::discardUnsavedChanges() { editorState_.document().isDirty = false; }
+void WorkspaceController::discardUnsavedChanges() { editorState().document().isDirty = false; }
 
 bool WorkspaceController::saveShadersAs(const std::filesystem::path& newPath) {
     try {
-        fileService_.saveAs(editorState_.document(), newPath);
+        fileService_.saveAs(editorState().document(), newPath);
         diagnostics_.addInfo("Saved shader as " + newPath.string() + ".");
         return true;
     } catch (const std::exception& ex) {
@@ -59,8 +76,45 @@ bool WorkspaceController::saveShadersAs(const std::filesystem::path& newPath) {
     }
 }
 
+bool WorkspaceController::updateActiveShader() {
+    if (!editingPostProcess_) return updateShaders();
+    diagnostics_.clearShaderErrors("Post-processing");
+    auto uniforms = introspectionService_.discover(postEditorState_.document(), true);
+    const auto validateBuiltIn = [&](const UniformDefinition& uniform) {
+        const PostProcessBuiltIn* builtIn = findPostProcessBuiltIn(uniform.name);
+        if (builtIn != nullptr && (uniform.kind != builtIn->glslType || uniform.isArray)) {
+            diagnostics_.addError("Post-processing: uniform " + uniform.name + " must be a non-array " +
+                                  std::string(builtIn->glslType) + ".");
+            return false;
+        }
+        return true;
+    };
+    // Validate stages separately so duplicate names cannot hide a type mismatch.
+    ShaderPairDocument fragmentOnly;
+    fragmentOnly.fragmentSource = postEditorState_.document().fragmentSource;
+    for (const auto& uniform : introspectionService_.discover(fragmentOnly, true)) {
+        if (!validateBuiltIn(uniform)) return false;
+    }
+    for (auto& uniform : uniforms) {
+        if (!validateBuiltIn(uniform)) return false;
+        if (findPostProcessBuiltIn(uniform.name) != nullptr) {
+            uniform.provenance = UniformProvenance::PhoenixAuto;
+            uniform.editable = false;
+        }
+    }
+    std::string error;
+    if (!previewRenderer_.updatePostProcess(postEditorState_.document(), error)) {
+        diagnostics_.addError("Post-processing: " + error);
+        return false;
+    }
+    postUniformState_.setDefinitions(uniforms);
+    previewRenderer_.setPostProcessUniforms(postUniformState_.definitions());
+    diagnostics_.addInfo("Updated post-processing shader.");
+    return true;
+}
+
 bool WorkspaceController::updateShaders() {
-    diagnostics_.clearShaderErrors();
+    diagnostics_.clearShaderErrors("Material");
     // Compile first so a failed attempt cannot replace the last valid uniform state.
     const auto previousInteraction = renderSession_.interactionState;
     const auto previousPrimitive = renderSession_.selectedPrimitiveId;
@@ -76,7 +130,7 @@ bool WorkspaceController::updateShaders() {
     const auto nextSession = previewRenderer_.updatePreview(editorState_.document(), previousPrimitive, uniformState_.definitions());
     if (nextSession.frameStatus == FrameStatus::Error) {
         renderSession_.errorMessage = nextSession.errorMessage;
-        diagnostics_.addError(renderSession_.errorMessage);
+        diagnostics_.addError("Material: " + renderSession_.errorMessage);
         return false;
     }
 
@@ -137,7 +191,7 @@ void WorkspaceController::setRenderBackgroundColor(const glm::vec4& color) {
 
 bool WorkspaceController::handleKeyChord(const std::string& chord) {
     if (chord == "Ctrl+Enter") {
-        return updateShaders();
+        return updateActiveShader();
     }
     if (chord == "Ctrl+S") {
         return saveShaders();
@@ -175,10 +229,6 @@ bool WorkspaceController::openModel(const std::filesystem::path& modelPath) {
         modelInfo_ = ModelInfoSummary {};
         return false;
     }
-    // Capture the bounding radius before the document is moved into previewRenderer_, so the
-    // preview camera can be reframed proportionally to this model's actual size.
-    const float boundingRadius = result.document.boundingRadius();
-    const glm::vec3 boundsCenter = result.document.boundsCenter();
     // Built while the document is still owned here, so the "Model info" panel reflects exactly
     // what was imported without needing a second Assimp parse.
     ModelInfoSummary summary = buildModelInfoSummary(result.document);
@@ -188,6 +238,9 @@ bool WorkspaceController::openModel(const std::filesystem::path& modelPath) {
         return false;
     }
     modelInfo_ = std::move(summary);
+    // Frame the camera on the model as it is actually drawn.
+    const float boundingRadius = previewRenderer_.activeModelBoundingRadius();
+    const glm::vec3 boundsCenter = previewRenderer_.activeModelBoundsCenter();
 
     // Preserve the primitives' shared manual texture set before it gets cleared below, so
     // switching back to a primitive later (selectPrimitive()) can restore it.
@@ -249,37 +302,89 @@ void WorkspaceController::selectCamera(int cameraIndex) {
 }
 
 void WorkspaceController::applyUniform(const std::string& name, UniformValue value) {
+    if (editingPostProcess_) {
+        postUniformState_.apply(name, std::move(value));
+        previewRenderer_.setPostProcessUniforms(postUniformState_.definitions());
+        return;
+    }
     // Uniform edits reuse the preview refresh path so the rendered result updates immediately.
     uniformState_.apply(name, std::move(value));
     updateShaders();
 }
 
 void WorkspaceController::orbitPreview(const glm::vec2& delta) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.orbit(delta);
 }
 
+void WorkspaceController::lookFrom(const glm::vec3& direction) {
+    if (freeCameraLocked()) {
+        return;
+    }
+    renderSession_.interactionState.lookFrom(direction);
+}
+
 void WorkspaceController::panPreview(const glm::vec2& delta) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.pan(delta);
 }
 
 void WorkspaceController::zoomPreview(float wheelDelta) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.zoom(wheelDelta);
 }
 
 void WorkspaceController::resetPreviewInteraction() {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.reset();
+}
+
+void WorkspaceController::enterFlyMode() {
+    if (flying_) {
+        return;
+    }
+    if (usingSceneCamera()) {
+        renderSession_.interactionState.placeCamera(renderSession_.viewMatrix);
+        renderSession_.activeCameraIndex = -1;
+    } else {
+        renderSession_.interactionState.levelOut();
+    }
+    flying_ = true;
+}
+
+void WorkspaceController::updateFlyMode(const FlyInput& input) {
+    if (!flying_) {
+        return;
+    }
+    constexpr float kRadiansPerPixel = 0.0025F;
+    constexpr float kFastMultiplier = 4.0F;
+    auto& camera = renderSession_.interactionState;
+    camera.changeFlySpeed(input.wheel);
+    camera.look(input.mouseDelta * kRadiansPerPixel);
+    camera.walk(input.move, input.seconds * (input.fast ? kFastMultiplier : 1.0F));
+    if (input.togglePlayback) {
+        playbackClock_.isPlaying() ? playbackClock_.pause() : playbackClock_.play();
+    }
+}
+
+void WorkspaceController::exitFlyMode() {
+    if (!flying_) {
+        return;
+    }
+    flying_ = false;
+    // Orbit around what is at the center of the screen, so dragging afterwards feels natural.
+    auto& camera = renderSession_.interactionState;
+    const float scale = camera.sceneScale;
+    const auto distance = previewRenderer_.viewDistanceAtCenter();
+    camera.setPivotDistance(std::clamp(distance.value_or(scale * 0.5F), 0.05F * scale, 4.0F * scale));
 }
 
 void WorkspaceController::refreshUniforms() {

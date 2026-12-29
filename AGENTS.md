@@ -1,25 +1,34 @@
 ﻿# ShaderEditor Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-04-11
+Auto-generated from all feature plans. Last updated: 2026-12-29
 
 ## Active Technologies
 
-- C++20 + OpenGL, GLFW, Dear ImGui, GLM, glad, native file dialogs (001-shader-editor)
+- C++20 + OpenGL 4.6, GLFW, Dear ImGui, GLM, glad, stb, Assimp, native file dialogs
+- Blender 5.2 (optional) to regenerate the showcase models
 
 ## Project Structure
 
 ```text
-src/
-tests/
+assets/   Shaders (model_*.glsl, post/post_*.glsl) and models
+docs/     Uniform reference and screenshots
+src/      Application, workspace, rendering, UI
+tests/    Catch2 tests
+tools/    Blender model generators
+specs/    Feature specifications (finished ones in specs/archive/)
 ```
 
 ## Commands
 
-# Add commands for C++20
+```powershell
+cmake --preset default
+cmake --build --preset default
+$env:SHADEREDITOR_TEST_OPENGL = "1"; ctest --preset default
+```
 
 ## Code Style
 
-C++20: Follow standard conventions
+C++20: Follow standard conventions. Documentation and code comments are written in English.
 
 ## Constitution Alignment
 
@@ -30,6 +39,8 @@ C++20: Follow standard conventions
 
 ## Recent Changes
 
+- 012-depth-effects-showcase: depth/camera post inputs, SSAO and new effects, debug shaders, showcase models
+- 011-post-processing: two-pass material and post-processing preview
 - 001-shader-editor: Added C++20 + OpenGL, GLFW, Dear ImGui, GLM, glad, native file dialogs
 
 <!-- MANUAL ADDITIONS START -->

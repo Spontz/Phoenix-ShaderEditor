@@ -8,8 +8,8 @@ File: `NormalTangentTest.glb` (~1.7 MB), downloaded from the Khronos
 
 This model contains embedded normal-map textures and is intended to verify
 normal-map tangent handling. It is static rather than skeletal, so use
-`bump_mapping.glsl` to inspect its normal maps. The new
-`bone_animation_bump_mapping.glsl` shader also supports the same material and
+`assets/shaders/legacy/model_bump_mapping.glsl` to inspect its normal maps.
+`assets/shaders/legacy/model_bone_animation_bump_mapping.glsl` also supports the same material and
 normal-map layout for animated models such as Fox.
 
 ## License

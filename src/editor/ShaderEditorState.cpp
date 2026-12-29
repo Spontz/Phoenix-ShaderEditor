@@ -5,7 +5,10 @@
 #include <stdexcept>
 
 namespace shadereditor {
-void ShaderEditorState::attachDocument(ShaderPairDocument document) { document_ = std::move(document); }
+void ShaderEditorState::attachDocument(ShaderPairDocument document) {
+    document_ = std::move(document);
+    ++documentRevision_;
+}
 
 void ShaderEditorState::updateSource(const std::string& source) {
     document_.source = source;

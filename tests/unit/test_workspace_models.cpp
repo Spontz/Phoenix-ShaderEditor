@@ -13,7 +13,7 @@ TEST_CASE("shader updates preserve the selected scene camera and animation loop 
     const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR);
     shadereditor::DiagnosticsState diagnostics;
     shadereditor::WorkspaceController workspace(diagnostics);
-    REQUIRE(workspace.openShader(root / "assets" / "shaders" / "basic.glsl"));
+    REQUIRE(workspace.openShader(root / "assets" / "shaders" / "model_basic.glsl"));
     REQUIRE(workspace.openModel(root / "assets" / "models" / "KeyframeSamples" / "KeyframeCamera.gltf"));
     workspace.selectCamera(0);
     workspace.setAnimationLooping(false);
@@ -36,7 +36,7 @@ TEST_CASE("model framing targets its bounding center after loading, resetting an
 
     shadereditor::DiagnosticsState diagnostics;
     shadereditor::WorkspaceController workspace(diagnostics);
-    REQUIRE(workspace.openShader(root / "assets" / "shaders" / "basic.glsl"));
+    REQUIRE(workspace.openShader(root / "assets" / "shaders" / "model_basic.glsl"));
     REQUIRE(workspace.openModel(modelPath));
     REQUIRE(glm::distance(workspace.renderSession().interactionState.panOffset, center) < 0.001F);
     workspace.panPreview(glm::vec2(0.2F, 0.1F));

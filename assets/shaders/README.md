@@ -1,92 +1,92 @@
-# Catálogo de shaders (`assets/shaders/`)
+# Shader catalog (`assets/shaders/`)
 
-Este proyecto organiza sus shaders en tres categorías. Consulta también
-[specs/archive/008-mega-shader-pbr-lighting/contracts/shader-catalog.md](/specs/archive/008-mega-shader-pbr-lighting/contracts/shader-catalog.md)
-para el contrato de diseño original.
+The editor renders in **two passes**: a model shader (`model_*.glsl`) draws the
+geometry into color and depth textures, and a post-processing shader
+(`post/post_*.glsl`) filters that whole image. Every shader is commented in
+English and its editable uniforms have default values. The uniform reference is
+in [docs/shader-uniforms.md](../../docs/shader-uniforms.md).
 
-## Categoría 1 — Aprendizaje / plantilla
+## Model shaders (first pass)
 
-Shaders simples usados como ejemplo pedagógico o plantilla de partida; no dependen de datos de
-material Assimp ni de bones.
-
-| Archivo | Propósito |
+| File | Purpose |
 |---|---|
-| `basic.glsl` | Shader mínimo de color plano; plantilla base del editor. |
-| `textured.glsl` | Ejemplo de muestreo de una textura simple. |
-| `pixel_lighting.glsl` | Ejemplo de iluminación por píxel con una luz, sin material Assimp. |
-| `diagnostics.glsl` | Visualización de normales/UVs/otros buffers para depuración. |
-| `uniforms.glsl` | Ejemplo de uso de uniforms variados (tiempo, resolución, etc.). |
+| `model_mega_material.glsl` | **Recommended.** Metallic-roughness PBR with procedural environment lighting (reflections on metals and paint), ACES tone mapping and Fresnel glass, or classic Blinn-Phong, depending on the material. |
+| `model_toon_material.glsl` | Cel shading with flat bands, a hard highlight and an ink outline. |
+| `model_rim_lighting_material.glsl` | Soft light and a Fresnel halo on silhouettes. |
+| `model_hatching_material.glsl` | Pencil drawing with irregular strokes, paper grain and contours. |
+| `model_noise_distortion_material.glsl` | Animated fractal-noise distortion and erosion (press Play). |
+| `model_basic.glsl` | Flat color; minimal template. |
+| `model_textured.glsl` | Unlit diffuse texture; shows a checkerboard without one. |
+| `model_uniforms.glsl` | Example of editable uniforms. |
+| `model_pixel_lighting.glsl` | Readable per-pixel Blinn-Phong. |
+| `model_diagnostics.glsl` | Solid white to check geometry. |
 
-## Categoría 2 — Materiales Assimp realistas
+All of them apply skinning, so they work with animated models.
 
-| Archivo | Propósito |
+### Model debug shaders
+
+| File | What it checks |
 |---|---|
-| `mega_material.glsl` | **Shader recomendado por defecto** para dibujar cualquier modelo importado por Assimp. Soporta bones (con fallback estático), PBR metallic-roughness y Blinn-Phong clásico (selección automática por material), y todos los mapas: base color/diffuse, normal, metalness, roughness, emissive, specular, height. Usa colores de material (`Mat_Ka/Kd/Ks`) cuando no hay textura para un canal. Una única pasada de render, una luz. |
-| `legacy/bone_animation.glsl` | (Consolidado en `mega_material.glsl`.) Skinning + iluminación básica sin mapas PBR. Conservado como referencia. |
-| `legacy/bone_animation_bump_mapping.glsl` | (Consolidado.) Skinning + normal mapping sin PBR. |
-| `legacy/bone_animation_material_only.glsl` | (Consolidado.) Skinning + solo colores de material, sin texturas. |
-| `legacy/bump_mapping.glsl` | (Consolidado.) Normal mapping sin bones. |
-| `legacy/material_pixel_lighting.glsl` | (Consolidado.) Blinn-Phong clásico por píxel con colores de material. |
-| `legacy/pbr_animation.glsl` | (Consolidado.) Precursor directo de `mega_material.glsl`; PBR completo + bones, pero sin specular/height map dedicados. |
+| `model_debug_normals.glsl` | `mode`: 0 normals, 1 with normal map, 2 tangents, 3 bitangents, 4 front/back faces. |
+| `model_debug_uv.glsl` | UV checkerboard and per-tile grid. |
+| `model_debug_skinning.glsl` | One color per bone; `selectedBone` shows one bone's weight map. |
+| `model_debug_textures.glsl` | `channel` 0–6: diffuse, normal, metallic, roughness, emissive, specular, height (magenta = no texture). |
+| `model_debug_playback.glsl` | `t`, `tend`, `beat` and viewport size as a HUD. |
 
-## Categoría 3 — Materiales Assimp estilizados / artísticos
+### Legacy
 
-| Archivo | Propósito |
+`legacy/model_*.glsl` are single-feature examples (skinning, bump mapping,
+untextured materials, PBR and its artistic variant) that predate
+`model_mega_material.glsl`. Unlike the current templates,
+`model_bump_mapping` and `model_material_pixel_lighting` do not apply skinning.
+
+## Post-processing shaders (second pass)
+
+Open the file in the **Post-processing** tab and press **Update Shader**;
+`post_passthrough.glsl` restores the original image.
+
+| File | Effect | Uses depth |
+|---|---|---|
+| `post_ssao.glsl` | Screen space ambient occlusion for any scene, animation or material (`aoOnly` shows the occlusion). | ✔ |
+| `post_depth_of_field.glsl` | Bokeh blur; autofocus at the center or `focusDistance`. | ✔ |
+| `post_fog.glsl` | Distance and height fog, sun glow and drifting mist. | ✔ |
+| `post_comic.glsl` | Ink on silhouettes and creases, posterized colors and halftone dots. | ✔ |
+| `post_depth_contours.glsl` | Sonar: lines of equal distance and a pulse sweeping the scene (press Play). | ✔ |
+| `post_hologram.glsl` | Hologram with glowing rim, scanlines and grid. | ✔ |
+| `post_thermal.glsl` | Thermal camera; closer surfaces are hotter. | ✔ |
+| `post_bloom.glsl` | Wide, cheap glow using mipmaps. | |
+| `post_cinematic.glsl` | Chromatic aberration, grading, vignette, grain and 2.39:1 bars. | |
+| `post_crt.glsl` | Old CRT television. | |
+| `post_glitch.glsl` | Animated digital glitches. | |
+| `post_night_vision.glsl` | Night vision goggles. | |
+| `post_oil_paint.glsl` | Oil painting (Kuwahara filter). | |
+| `post_pixel_art.glsl` | Pixel art with Bayer dithering. | |
+| `post_ascii.glsl` | ASCII art. | |
+| `post_edges.glsl` | Sobel edges. | |
+| `post_color_grade.glsl` | Saturation, contrast and tint. | |
+| `post_passthrough.glsl` | No effect. | |
+
+### Post-processing debug shaders
+
+| File | What it checks |
 |---|---|
-| `toon_material.glsl` | Cel shading: bandas discretas de iluminación (`toonBands`) sobre el mismo pipeline de datos (bones + mapas) que `mega_material.glsl`. |
-| `rim_lighting_material.glsl` | Realce de silueta tipo Fresnel (`rimColor`/`rimPower`) sobre el mismo pipeline de datos. |
-| `hatching_material.glsl` | Dibujo a lápiz: trazos irregulares con presión y grano de grafito, cuatro capas según la sombra, contornos suaves y papel cálido. Soporta animación por bones y nodos. El rayado se dibuja en coordenadas de pantalla como sobre una hoja, sin depender de UVs ni del tamaño del modelo. |
-| `noise_distortion_material.glsl` | Distorsión y erosión por ruido fractal 3D animado: deforma la geometría, distorsiona UVs y abre huecos irregulares. Bones/nodos, materiales PBR o clásicos y mapas diffuse, normal, height, metallic/roughness, specular y emissive. |
-| `legacy/pbr_animation_artistic.glsl` | Variante artística previa de PBR; conservada como referencia, sin fusionar con los shaders estilizados nuevos. |
+| `post_debug_depth.glsl` | `mode`: 0 false color, 1 linear grayscale, 2 raw depth, 3 world-space grid. Legend at the bottom. |
+| `post_debug_normals.glsl` | Normals rebuilt from depth (`worldSpace`). |
+| `post_debug_buffers.glsl` | Four quadrants: color, linear depth, mip pyramid (`mipLevel`) and a built-in test pattern. |
 
-### Hatching
+## Suggested combinations
 
-Abre `hatching_material.glsl` y un modelo como `assets/models/Fox/Fox.glb`.
-Selecciona una animación del modelo y pulsa **Play**; también funciona con modelos
-estáticos y primitivas. En **Uniforms**, ajusta `hatchScale` (separación en
-píxeles: menor valor produce más trazos), `hatchWidth` (grosor), `hatchStrength`
-(intensidad), `strokeRoughness` (irregularidad), `paperGrain`, `outlineStrength`
-y `outlineWidth`. `inkColor` y `paperColor` controlan el lápiz y el papel.
-`materialTint` vale 0 por defecto para evitar que las texturas oculten el dibujo;
-1 recupera el tinte del material. El rayado aumenta en las zonas que no miran
-hacia `lightPosition`, sin ruido animado que provoque parpadeo.
+- **Cobra** (`assets/models/CobraRoadster`): `model_mega_material` with
+  `post_depth_of_field` or `post_ssao`.
+- **City** (`assets/models/CyberpunkCity`): `model_mega_material` with
+  `post_bloom` or `post_fog`.
+- **Hatching** on Fox: `model_hatching_material`; a `(1.0, 0.88, 0.74)` background
+  looks like warm paper.
+- **Noise distortion** on Fox: lower `noiseScale` (for example 0.03) and raise
+  `distortionAmplitude`.
 
-El shader afecta solo a las superficies: para integrar el fondo, configura el
-color del Render a `(1.0, 0.88, 0.74)`. No es un postproceso: no dibuja trazos
-en el fondo ni detecta aristas entre objetos o sombras proyectadas. Los contornos
-se aproximan con la normal y la dirección de cámara.
+## Notes
 
-### Distorsión por ruido
-
-Abre `noise_distortion_material.glsl` con una esfera o un modelo texturizado
-(por ejemplo Fox) y pulsa **Play**. El uniform automático `t` anima el ruido;
-la animación del modelo funciona independientemente al seleccionar su clip.
-
-- `distortionAmplitude`: desplazamiento en unidades del modelo; 0 lo desactiva.
-- `noiseScale`: frecuencia espacial. Para modelos grandes como Fox, reduce este
-  valor (por ejemplo 0.03) y aumenta la amplitud si buscas deformación visible.
-- `noiseSpeed` y `noiseOffset`: velocidad y posición del campo de ruido.
-- `dissolveAmount`: 0 conserva toda la superficie; 1 la elimina por completo.
-  Prueba 0.4–0.6 para bordes fragmentados como en la referencia.
-- `edgeWidth`, `edgeColor`, `edgeStrength`: borde de las zonas erosionadas.
-- `uvDistortion`: distorsión de todos los mapas del material; 0 mantiene sus UVs.
-
-El ruido se evalúa en el espacio de reposo del modelo y sigue su skinning.
-Los huecos dejan ver el fondo u otra geometría, sin escribir profundidad.
-No es refracción ni un postproceso que distorsione el fondo: la imagen de
-referencia incluye una pared detrás que debe existir en la escena. El editor
-muestra un único modelo y un fondo de color. El desplazamiento necesita
-geometría subdividida; la erosión se calcula por píxel y no requiere teselación.
-Los bounds de cámara siguen siendo los del modelo original: una amplitud muy
-grande puede necesitar ajustar el encuadre.
-
-## Notas de alcance futuro (no implementado)
-
-- **Ambient occlusion horneado** (textura AO precalculada, `aiTextureType_AMBIENT_OCCLUSION`):
-  viable sin cambios de arquitectura de render (el `PreviewRenderer` ya dibuja en una única
-  pasada; una textura de AO horneada es solo una textura más a samplear). Candidato para una spec
-  futura que extienda `mega_material.glsl` con un uniform `hasAmbientOcclusionMap` /
-  `texture_ambientoclussion1`.
-- **SSAO en tiempo real** y **Bokeh/Depth of Field**: requieren un depth attachment sampleable
-  (textura, no renderbuffer) y un segundo pase de post-proceso; fuera de alcance mientras
-  `PreviewRenderer` mantenga su arquitectura de un único framebuffer/una única pasada.
+- Transparent materials (glass) do not write depth, so depth effects see through
+  them.
+- Baked ambient occlusion textures are not used by `model_mega_material` yet.

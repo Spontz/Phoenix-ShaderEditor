@@ -90,7 +90,7 @@ TEST_CASE("uniform introspection recognizes Phoenix auto-uniforms as read-only")
     }
 }
 
-// Spec 008: mega_material.glsl's hasPbrWorkflow/hasSpecularMap/hasHeightMap are supplied
+// Spec 008: model_mega_material.glsl's hasPbrWorkflow/hasSpecularMap/hasHeightMap are supplied
 // per-mesh by PreviewRenderer::bindMeshMaterial every frame, exactly like hasPbrTextures/
 // hasNormalMap; they must be recognized as read-only auto-uniforms too, or the Uniforms panel
 // would render unresponsive sliders for them (same bug class as the other material flags above).

@@ -72,6 +72,7 @@ add_custom_target(shader_editor_version_header ALL
 add_library(shader_editor_core STATIC
     third_party/imgui_color_text_edit/TextEditor.cpp
     src/app/application/Application.cpp
+    src/app/platform/FlyModeInput.cpp
     src/app/platform/WindowContext.cpp
     src/app/workspace/DiagnosticsState.cpp
     src/app/workspace/UniformState.cpp
@@ -93,6 +94,7 @@ add_library(shader_editor_core STATIC
     src/ui/dockspace/DockspaceHost.cpp
     src/ui/panels/DiagnosticsPanel.cpp
     src/ui/panels/RenderViewPanel.cpp
+    src/ui/panels/ViewGizmo.cpp
     src/ui/panels/ModelInfoPanel.cpp
     src/ui/panels/ShaderEditorPanel.cpp
     src/ui/panels/ShaderErrorsPanel.cpp

@@ -7,15 +7,18 @@ ShaderEditorPanel::ShaderEditorPanel(WorkspaceController& controller) : controll
 
 bool ShaderEditorPanel::pressUpdateButton() {
     // Button clicks and keyboard shortcuts share the same workspace update entry point.
-    return controller_.updateShaders();
+    return controller_.updateActiveShader();
 }
 
 bool ShaderEditorPanel::pressCtrlEnter() { return controller_.handleKeyChord("Ctrl+Enter"); }
 
 void ShaderEditorPanel::synchronizeText(TextEditor& editor, const std::string& source) {
-    if (!displayedSource_ || *displayedSource_ != source) {
+    const auto revision = controller_.editorState().documentRevision();
+    if (!displayedSource_ || *displayedSource_ != source ||
+        !displayedRevision_ || *displayedRevision_ != revision) {
         editor.SetText(source);
         displayedSource_ = source;
+        displayedRevision_ = revision;
         editorText_ = editor.GetText();
     }
 }

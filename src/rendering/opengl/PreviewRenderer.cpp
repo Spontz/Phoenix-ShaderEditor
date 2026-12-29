@@ -1,15 +1,19 @@
 #include "rendering/opengl/PreviewRenderer.h"
 
+#include "rendering/shaders/PostProcessBuiltIns.h"
+
 #include <GLFW/glfw3.h>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/matrix.hpp>
 #include <glm/trigonometric.hpp>
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <regex>
 #include <string_view>
@@ -17,6 +21,18 @@
 
 namespace shadereditor {
 namespace {
+constexpr GLsizei kSceneSamples = 4;
+// Texture units 0-2 hold iChannel0-2; user samplers of post shaders start after them.
+constexpr int kPostBuiltInTextureUnits = 3;
+
+GLenum glTypeOf(std::string_view glslType) {
+    if (glslType == "sampler2D") return GL_SAMPLER_2D;
+    if (glslType == "float") return GL_FLOAT;
+    if (glslType == "vec2") return GL_FLOAT_VEC2;
+    if (glslType == "vec3") return GL_FLOAT_VEC3;
+    return GL_FLOAT_MAT4;
+}
+
 std::string formatShaderError(
     const std::string& log,
     const char* stageName,
@@ -65,6 +81,8 @@ GLuint compileShader(
 }
 
 PreviewRenderer::~PreviewRenderer() { destroyGpuResources(); }
+
+void PreviewRenderer::releaseOpenGlResources() { destroyGpuResources(); }
 
 RenderSession PreviewRenderer::updatePreview(const ShaderPairDocument& document,
                                              const std::string& primitiveId,
@@ -139,6 +157,11 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         }
 
         beginModelFrame(program_, width, height, session.backgroundColor);
+        // One camera drives the scene pass and the post pass of this frame.
+        const ResolvedCamera camera = resolveActiveCamera(session);
+        session.viewMatrix = camera.view;
+        frameProjection_ = camera.projection;
+        uploadMeshTransforms(program_, camera, previewCamera_.modelMatrix(session.interactionState));
         const int firstMaterialTextureUnit = applyUniforms(program_, session, uniforms);
         // The animator recomputes bone transforms fresh every frame from the current playback
         // time, so animation always reflects Play/Pause/Reset state exactly (no stale caching).
@@ -147,14 +170,13 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         // gBones is identical for every mesh of the model, so it is uploaded once per frame rather
         // than once per mesh (FR-014).
         if (!boneTransforms.empty()) {
-            const GLint bonesLocation = glGetUniformLocation(program_, "gBones");
+            const GLint bonesLocation = locations_.location(program_, "gBones");
             if (bonesLocation >= 0) {
                 glUniformMatrix4fv(bonesLocation, static_cast<GLsizei>(boneTransforms.size()), GL_FALSE,
                                    glm::value_ptr(boneTransforms.front()));
             }
         }
 
-        const ResolvedCamera camera = resolveActiveCamera(session);
         const glm::mat4 baseModelMatrix = previewCamera_.modelMatrix(session.interactionState);
 
         // The whole node hierarchy is evaluated once per frame rather than once per mesh. Walking
@@ -214,9 +236,9 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         glUseProgram(0);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        resolveSceneFramebuffer(width, height);
 
-        session.previewTextureId = colorTexture_;
+        if (!renderPostProcess(session, camera, modelBounds_, width, height)) return session;
         session.previewWidth = width;
         session.previewHeight = height;
         session.frameStatus = FrameStatus::Rendering;
@@ -240,14 +262,20 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
     }
 
     renderPrimitive(*primitive, program_, width, height, session.backgroundColor);
+    const ResolvedCamera camera = resolveActiveCamera(session);
+    session.viewMatrix = camera.view;
+    frameProjection_ = camera.projection;
+    uploadMeshTransforms(program_, camera, previewCamera_.modelMatrix(session.interactionState));
     applyUniforms(program_, session, uniforms);
-    glDrawArrays(GL_TRIANGLES, 0, meshes_.at(primitive->id).vertexCount);
+    applyPrimitiveMaterial(uniforms);
+    const MeshBuffers& mesh = meshes_.at(primitive->id);
+    glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
 
     glBindVertexArray(0);
     glUseProgram(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    resolveSceneFramebuffer(width, height);
 
-    session.previewTextureId = colorTexture_;
+    if (!renderPostProcess(session, camera, {mesh.boundsCenter, mesh.boundsRadius}, width, height)) return session;
     session.previewWidth = width;
     session.previewHeight = height;
     session.frameStatus = FrameStatus::Rendering;
@@ -288,10 +316,19 @@ void PreviewRenderer::destroyGpuResources() {
         glDeleteProgram(program_);
         program_ = 0;
     }
-    if (depthStencilBuffer_ != 0) {
-        glDeleteRenderbuffers(1, &depthStencilBuffer_);
-        depthStencilBuffer_ = 0;
-    }
+    locations_.clear();
+    if (msaaFramebuffer_ != 0) glDeleteFramebuffers(1, &msaaFramebuffer_);
+    if (msaaColorBuffer_ != 0) glDeleteRenderbuffers(1, &msaaColorBuffer_);
+    if (msaaDepthBuffer_ != 0) glDeleteRenderbuffers(1, &msaaDepthBuffer_);
+    if (mipmapSampler_ != 0) glDeleteSamplers(1, &mipmapSampler_);
+    msaaFramebuffer_ = msaaColorBuffer_ = msaaDepthBuffer_ = mipmapSampler_ = 0;
+    if (depthStencilBuffer_ != 0) glDeleteTextures(1, &depthStencilBuffer_);
+    if (postProgram_ != 0) glDeleteProgram(postProgram_);
+    if (postFramebuffer_ != 0) glDeleteFramebuffers(1, &postFramebuffer_);
+    if (postColorTexture_ != 0) glDeleteTextures(1, &postColorTexture_);
+    if (postVao_ != 0) glDeleteVertexArrays(1, &postVao_);
+    if (postVbo_ != 0) glDeleteBuffers(1, &postVbo_);
+    depthStencilBuffer_ = postProgram_ = postFramebuffer_ = postColorTexture_ = postVao_ = postVbo_ = 0;
     for (const auto& [_, texture] : textures_) {
         if (texture != 0) {
             glDeleteTextures(1, &texture);
@@ -307,7 +344,12 @@ void PreviewRenderer::destroyGpuResources() {
         glDeleteFramebuffers(1, &framebuffer_);
         framebuffer_ = 0;
     }
+    framebufferWidth_ = framebufferHeight_ = 0;
 
+    destroyModelBuffers();
+}
+
+void PreviewRenderer::destroyModelBuffers() {
     for (auto& buffers : activeModelBuffers_) {
         if (buffers.indexBuffer != 0) {
             glDeleteBuffers(1, &buffers.indexBuffer);
@@ -325,6 +367,156 @@ void PreviewRenderer::destroyGpuResources() {
 }
 
 bool PreviewRenderer::hasOpenGlContext() const { return glfwGetCurrentContext() != nullptr; }
+
+bool PreviewRenderer::updatePostProcess(const ShaderPairDocument& document, std::string& errorMessage) {
+    const auto validation = shaderProgramService_.compileAndLink(document);
+    if (!validation.success) {
+        errorMessage = validation.errorMessage;
+        return false;
+    }
+    if (!hasOpenGlContext()) return true;
+    const GLuint vertex = compileShader(GL_VERTEX_SHADER, document.vertexSource.c_str(),
+                                        "Post-process vertex", document.vertexLineMap, errorMessage);
+    if (vertex == 0) return false;
+    const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, document.fragmentSource.c_str(),
+                                          "Post-process fragment", document.fragmentLineMap, errorMessage);
+    if (fragment == 0) {
+        glDeleteShader(vertex);
+        return false;
+    }
+    const GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint success = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &success);
+    if (success != GL_TRUE) {
+        GLint length = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<std::size_t>(std::max(length, 1)), '\0');
+        glGetProgramInfoLog(program, length, nullptr, log.data());
+        glDeleteProgram(program);
+        errorMessage = "Post-process link: " + log;
+        return false;
+    }
+    GLint count = 0;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    for (GLint index = 0; index < count; ++index) {
+        char name[256] {};
+        GLsizei length = 0;
+        GLint size = 0;
+        GLenum type = 0;
+        glGetActiveUniform(program, static_cast<GLuint>(index), sizeof(name), &length, &size, &type, name);
+        std::string_view uniformName(name, static_cast<std::size_t>(length));
+        const bool array = uniformName.ends_with("[0]");
+        if (array) uniformName.remove_suffix(3);
+        const PostProcessBuiltIn* builtIn = findPostProcessBuiltIn(uniformName);
+        if (builtIn != nullptr && (type != glTypeOf(builtIn->glslType) || size != 1 || array)) {
+            errorMessage = "Invalid post-process built-in uniform: " + std::string(uniformName);
+            glDeleteProgram(program);
+            return false;
+        }
+    }
+    if (postProgram_ != 0) {
+        locations_.forget(postProgram_);
+        glDeleteProgram(postProgram_);
+    }
+    postProgram_ = program;
+    return true;
+}
+
+bool PreviewRenderer::renderPostProcess(RenderSession& session, const ResolvedCamera& camera,
+                                        const SceneBounds& bounds, int width, int height) {
+    if (postProgram_ == 0) {
+        session.previewTextureId = colorTexture_;
+        return true;
+    }
+    GLint textureLimit = 0;
+    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &textureLimit);
+    int requiredUnits = kPostBuiltInTextureUnits;
+    for (const auto& uniform : postProcessUniforms_) {
+        if (uniform.provenance == UniformProvenance::User &&
+            std::holds_alternative<std::string>(uniform.currentValue) &&
+            locations_.location(postProgram_, uniform.name) >= 0) {
+            ++requiredUnits;
+        }
+    }
+    if (requiredUnits > textureLimit) {
+        session.frameStatus = FrameStatus::Error;
+        session.errorMessage = "Post-processing shader exceeds the available texture units.";
+        return false;
+    }
+    if (postVao_ == 0) {
+        constexpr float vertices[] = {-1.0F, -1.0F, 3.0F, -1.0F, -1.0F, 3.0F};
+        glGenVertexArrays(1, &postVao_);
+        glGenBuffers(1, &postVbo_);
+        glBindVertexArray(postVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, postVbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, postFramebuffer_);
+    glViewport(0, 0, width, height);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (applyUniforms(postProgram_, session, postProcessUniforms_, kPostBuiltInTextureUnits, true,
+                      &session.errorMessage) < 0) {
+        glUseProgram(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        session.frameStatus = FrameStatus::Error;
+        return false;
+    }
+    const auto location = [this](std::string_view name) { return locations_.location(postProgram_, name); };
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, colorTexture_);
+    glUniform1i(location("iChannel0"), 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, depthStencilBuffer_);
+    glUniform1i(location("iChannel1"), 1);
+    // The mip pyramid is only built for shaders that sample it (blur/bloom effects).
+    const GLint pyramidLocation = location("iChannel2");
+    if (pyramidLocation >= 0) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, colorTexture_);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindSampler(2, mipmapSampler_);
+        glUniform1i(pyramidLocation, 2);
+    }
+    glUniform3f(location("iResolution"), static_cast<float>(width), static_cast<float>(height), 1.0F);
+    glUniform1f(location("iTime"), session.playback.elapsedSeconds());
+    glUniformMatrix4fv(location("iProjection"), 1, GL_FALSE, glm::value_ptr(camera.projection));
+    glUniformMatrix4fv(location("iView"), 1, GL_FALSE, glm::value_ptr(camera.view));
+    const glm::mat4 inverseProjection = glm::inverse(camera.projection);
+    const glm::mat4 inverseView = glm::inverse(camera.view);
+    glUniformMatrix4fv(location("iInverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
+    glUniformMatrix4fv(location("iInverseView"), 1, GL_FALSE, glm::value_ptr(inverseView));
+
+    // Recover near/far from the perspective matrix so model cameras report their own clip planes.
+    const float nearPlane = camera.projection[3][2] / (camera.projection[2][2] - 1.0F);
+    const float farPlane = camera.projection[3][2] / (camera.projection[2][2] + 1.0F);
+    glUniform2f(location("iCameraRange"), nearPlane, farPlane);
+    const float centerDistance = -(camera.view * glm::vec4(bounds.center, 1.0F)).z;
+    const float sceneNear = std::max(centerDistance - bounds.radius, nearPlane);
+    const float sceneFar = std::max(centerDistance + bounds.radius, sceneNear + bounds.radius * 0.01F);
+    glUniform2f(location("iSceneDepthRange"), sceneNear, sceneFar);
+    glUniform1f(location("iSceneRadius"), bounds.radius);
+
+    glBindVertexArray(postVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glBindSampler(2, 0);
+    glUseProgram(0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    session.previewTextureId = postColorTexture_;
+    return true;
+}
 
 bool PreviewRenderer::ensureProgram(const ShaderPairDocument& document, std::string& errorMessage) {
     if (program_ != 0 && compiledVertexSource_ == document.vertexSource && compiledFragmentSource_ == document.fragmentSource) {
@@ -365,12 +557,57 @@ bool PreviewRenderer::ensureProgram(const ShaderPairDocument& document, std::str
     }
 
     if (program_ != 0) {
+        locations_.forget(program_);
         glDeleteProgram(program_);
     }
     program_ = nextProgram;
+    captureMaterialDefaults(program_);
     compiledVertexSource_ = document.vertexSource;
     compiledFragmentSource_ = document.fragmentSource;
     return true;
+}
+
+void PreviewRenderer::captureMaterialDefaults(GLuint program) {
+    materialDefaults_.clear();
+    constexpr std::pair<const char*, int> materialUniforms[] = {
+        {"Mat_Ka", 3}, {"Mat_Kd", 3}, {"Mat_Ks", 3}, {"emissiveFactor", 3}, {"Mat_KsStrenght", 1},
+        {"metallicFactor", 1}, {"roughnessFactor", 1}, {"transmissionFactor", 1}, {"materialOpacity", 1}};
+    for (const auto& [name, components] : materialUniforms) {
+        const GLint location = locations_.location(program, name);
+        if (location >= 0) {
+            MaterialDefault entry {location, components, {}};
+            glGetUniformfv(program, location, entry.value.data());
+            materialDefaults_.push_back(entry);
+        }
+    }
+}
+
+void PreviewRenderer::applyPrimitiveMaterial(const std::vector<UniformDefinition>& uniforms) {
+    for (const auto& entry : materialDefaults_) {
+        if (entry.components == 3) {
+            glUniform3fv(entry.location, 1, entry.value.data());
+        } else {
+            glUniform1f(entry.location, entry.value[0]);
+        }
+    }
+    const auto hasTexture = [&uniforms](std::string_view name) {
+        return std::any_of(uniforms.begin(), uniforms.end(), [name](const UniformDefinition& uniform) {
+            const auto* path = std::get_if<std::string>(&uniform.currentValue);
+            return uniform.name == name && path != nullptr && !path->empty();
+        });
+    };
+    const bool pbrTextures = hasTexture("texture_metalness1") || hasTexture("texture_roughness1");
+    const std::pair<const char*, bool> flags[] = {
+        {"hasDiffuseTexture", hasTexture("texture_diffuse1")}, {"hasNormalMap", hasTexture("texture_normal1")},
+        {"hasEmissiveTexture", hasTexture("texture_emissive1")}, {"hasSpecularMap", hasTexture("texture_specular1")},
+        {"hasHeightMap", hasTexture("texture_height1")}, {"hasPbrTextures", pbrTextures},
+        {"hasPbrWorkflow", pbrTextures}};
+    for (const auto& [name, value] : flags) {
+        const GLint location = locations_.location(program_, name);
+        if (location >= 0) {
+            glUniform1i(location, value ? 1 : 0);
+        }
+    }
 }
 
 bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& errorMessage) {
@@ -378,6 +615,8 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
         return true;
     }
 
+    // Invalidate cached dimensions before allocation: a failed resize must be retried.
+    framebufferWidth_ = framebufferHeight_ = 0;
     if (framebuffer_ == 0) {
         glGenFramebuffers(1, &framebuffer_);
     }
@@ -385,7 +624,7 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
         glGenTextures(1, &colorTexture_);
     }
     if (depthStencilBuffer_ == 0) {
-        glGenRenderbuffers(1, &depthStencilBuffer_);
+        glGenTextures(1, &depthStencilBuffer_);
     }
 
     glBindTexture(GL_TEXTURE_2D, colorTexture_);
@@ -395,12 +634,17 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glBindRenderbuffer(GL_RENDERBUFFER, depthStencilBuffer_);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+    glBindTexture(GL_TEXTURE_2D, depthStencilBuffer_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0,
+                 GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTexture_, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencilBuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depthStencilBuffer_, 0);
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -408,10 +652,106 @@ bool PreviewRenderer::ensureFramebuffer(int width, int height, std::string& erro
         return false;
     }
 
+    if (postFramebuffer_ == 0) glGenFramebuffers(1, &postFramebuffer_);
+    if (postColorTexture_ == 0) glGenTextures(1, &postColorTexture_);
+    glBindTexture(GL_TEXTURE_2D, postColorTexture_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER, postFramebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, postColorTexture_, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        errorMessage = "Post-process framebuffer is incomplete.";
+        return false;
+    }
+    createMultisampleTargets(width, height);
+    if (mipmapSampler_ == 0) {
+        glGenSamplers(1, &mipmapSampler_);
+        glSamplerParameteri(mipmapSampler_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glSamplerParameteri(mipmapSampler_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glSamplerParameteri(mipmapSampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(mipmapSampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     framebufferWidth_ = width;
     framebufferHeight_ = height;
     return true;
+}
+
+void PreviewRenderer::createMultisampleTargets(int width, int height) {
+    GLint maxSamples = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+    const GLsizei samples = std::min(maxSamples, kSceneSamples);
+    if (samples < 2) {
+        return;
+    }
+    if (msaaFramebuffer_ == 0) {
+        glGenFramebuffers(1, &msaaFramebuffer_);
+        glGenRenderbuffers(1, &msaaColorBuffer_);
+        glGenRenderbuffers(1, &msaaDepthBuffer_);
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, msaaColorBuffer_);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, msaaDepthBuffer_);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, msaaFramebuffer_);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msaaColorBuffer_);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, msaaDepthBuffer_);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        // Anti-aliasing is optional: fall back to drawing straight into the single-sample target.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &msaaFramebuffer_);
+        glDeleteRenderbuffers(1, &msaaColorBuffer_);
+        glDeleteRenderbuffers(1, &msaaDepthBuffer_);
+        msaaFramebuffer_ = msaaColorBuffer_ = msaaDepthBuffer_ = 0;
+    }
+}
+
+void PreviewRenderer::resolveSceneFramebuffer(int width, int height) {
+    if (msaaFramebuffer_ != 0) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFramebuffer_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer_);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                          GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+PreviewRenderer::SceneBounds PreviewRenderer::computeModelBounds(const ModelDocument& document) const {
+    // Skinned vertices are placed by their bones, not by the mesh coordinates the loader measured,
+    // so measure the pose that is actually drawn.
+    if (!document.hasSkeleton) {
+        return {document.boundsCenter(), std::max(document.boundingRadius(), 1e-4F)};
+    }
+    const auto bones = skeletalAnimator_.boneTransforms(document, 0.0F, -1, AnimationLoopMode::Loop);
+    glm::vec3 minimum(std::numeric_limits<float>::max());
+    glm::vec3 maximum(std::numeric_limits<float>::lowest());
+    for (const auto& mesh : document.meshes) {
+        for (const auto& vertex : mesh.vertices) {
+            glm::mat4 skin(0.0F);
+            float totalWeight = 0.0F;
+            for (int slot = 0; slot < kMaxBonesPerVertex; ++slot) {
+                const float weight = vertex.boneWeights[static_cast<std::size_t>(slot)];
+                const std::uint32_t bone = vertex.boneIds[static_cast<std::size_t>(slot)];
+                if (weight > 0.0F && bone < bones.size()) {
+                    skin += bones[bone] * weight;
+                    totalWeight += weight;
+                }
+            }
+            const glm::vec3 position = totalWeight > 0.0F ? glm::vec3(skin * glm::vec4(vertex.position, 1.0F))
+                                                          : vertex.position;
+            minimum = glm::min(minimum, position);
+            maximum = glm::max(maximum, position);
+        }
+    }
+    if (minimum.x > maximum.x) {
+        return {document.boundsCenter(), std::max(document.boundingRadius(), 1e-4F)};
+    }
+    return {(minimum + maximum) * 0.5F, std::max(glm::length(maximum - minimum) * 0.5F, 1e-4F)};
 }
 
 bool PreviewRenderer::ensureMesh(const PreviewPrimitive& primitive, std::string& errorMessage) {
@@ -502,8 +842,33 @@ bool PreviewRenderer::ensureMesh(const PreviewPrimitive& primitive, std::string&
     glBindVertexArray(0);
 
     mesh.vertexCount = static_cast<GLsizei>(primitive.vertices.size());
+    glm::vec3 minimum = primitive.vertices.front();
+    glm::vec3 maximum = primitive.vertices.front();
+    for (const auto& vertex : primitive.vertices) {
+        minimum = glm::min(minimum, vertex);
+        maximum = glm::max(maximum, vertex);
+    }
+    mesh.boundsCenter = (minimum + maximum) * 0.5F;
+    mesh.boundsRadius = 0.0F;
+    for (const auto& vertex : primitive.vertices) {
+        mesh.boundsRadius = std::max(mesh.boundsRadius, glm::distance(vertex, mesh.boundsCenter));
+    }
     meshes_.emplace(primitive.id, mesh);
     return true;
+}
+
+std::optional<float> PreviewRenderer::viewDistanceAtCenter() const {
+    if (framebuffer_ == 0 || framebufferWidth_ <= 0 || !hasOpenGlContext()) {
+        return std::nullopt;
+    }
+    float depth = 1.0F;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
+    glReadPixels(framebufferWidth_ / 2, framebufferHeight_ / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    if (depth >= 1.0F) {
+        return std::nullopt;
+    }
+    return frameProjection_[3][2] / (depth * 2.0F - 1.0F + frameProjection_[2][2]);
 }
 
 std::vector<std::string> PreviewRenderer::activeModelAnimationNames() const {
@@ -568,20 +933,8 @@ bool PreviewRenderer::setActiveModel(ModelDocument document) {
     }
     // Any previously loaded model's GPU buffers are stale once the CPU-side document changes;
     // drop them so ensureModelGpuResources() rebuilds everything for the new model next frame.
-    for (auto& buffers : activeModelBuffers_) {
-        if (buffers.indexBuffer != 0) {
-            glDeleteBuffers(1, &buffers.indexBuffer);
-        }
-        if (buffers.vertexBuffer != 0) {
-            glDeleteBuffers(1, &buffers.vertexBuffer);
-        }
-        if (buffers.vao != 0) {
-            glDeleteVertexArrays(1, &buffers.vao);
-        }
-    }
-    activeModelBuffers_.clear();
-    materialSortedOrder_.clear();
-    activeModelGpuResourcesReady_ = false;
+    destroyModelBuffers();
+    modelBounds_ = computeModelBounds(document);
     activeModel_ = std::make_unique<ModelDocument>(std::move(document));
     return true;
 }
@@ -700,30 +1053,31 @@ GLuint PreviewRenderer::uploadRgbaTexture(const unsigned char* pixels, int width
     GLuint texture = 0;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    // Mipmaps remove shimmering on distant surfaces and keep texture fetches cache friendly.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+#ifdef GL_TEXTURE_MAX_ANISOTROPY
+    float maxAnisotropy = 1.0F;
+    glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &maxAnisotropy);
+    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, std::min(maxAnisotropy, 8.0F));
+#endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
     return texture;
 }
 
-int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms) {
+int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms,
+                                   int firstTextureUnit, bool postProcess, std::string* errorMessage) {
     glUseProgram(program);
 
-    // One resolved camera drives every camera-derived uniform this frame. Because "MVP" is
-    // literally projection * view * model, it can never disagree with the individual matrices,
-    // and uCameraPos always follows the currently selected camera (free or scene, static or
-    // animated) without any cross-frame caching to invalidate.
-    const ResolvedCamera camera = resolveActiveCamera(session);
-    const glm::mat4 modelMatrix = previewCamera_.modelMatrix(session.interactionState);
-    uploadMeshTransforms(program, camera, modelMatrix);
-
-    int textureUnit = 0;
+    int textureUnit = firstTextureUnit;
     for (const auto& uniform : uniforms) {
-        const GLint location = glGetUniformLocation(program, uniform.name.c_str());
-        if (location < 0 || uniform.name == "MVP" || uniform.name == "uCameraPos" || uniform.name == "model" ||
-            uniform.name == "view" || uniform.name == "projection") {
+        const GLint location = locations_.location(program, uniform.name);
+        // Camera matrices are engine-owned in material shaders (see uploadMeshTransforms).
+        if (location < 0 || (!postProcess && (uniform.name == "MVP" || uniform.name == "uCameraPos" || uniform.name == "model" ||
+            uniform.name == "view" || uniform.name == "projection"))) {
             continue;
         }
 
@@ -775,6 +1129,10 @@ int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session,
                 int channels = 0;
                 stbi_uc* pixels = stbi_load(value->c_str(), &width, &height, &channels, 4);
                 if (pixels == nullptr) {
+                    if (errorMessage != nullptr) {
+                        *errorMessage = "Could not load post-processing texture: " + *value;
+                        return -1;
+                    }
                     continue;
                 }
                 glGenTextures(1, &texture);
@@ -833,7 +1191,7 @@ int PreviewRenderer::applyUniforms(GLuint program, const RenderSession& session,
 }
 
 void PreviewRenderer::renderPrimitive(const PreviewPrimitive& primitive, GLuint program, int width, int height, const glm::vec4& clearColor) {
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFramebuffer());
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
     // Clear the offscreen target every frame so the ImGui panel always shows a complete preview image.
@@ -844,7 +1202,7 @@ void PreviewRenderer::renderPrimitive(const PreviewPrimitive& primitive, GLuint 
 }
 
 void PreviewRenderer::beginModelFrame(GLuint program, int width, int height, const glm::vec4& clearColor) {
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFramebuffer());
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
     // Imported glTF materials can be genuinely translucent (KHR_materials_transmission glass,
@@ -859,24 +1217,26 @@ void PreviewRenderer::beginModelFrame(GLuint program, int width, int height, con
 }
 
 void PreviewRenderer::uploadMeshTransforms(GLuint program, const ResolvedCamera& camera, const glm::mat4& modelMatrix) {
-    const GLint viewLocation = glGetUniformLocation(program, "view");
+    // Because "MVP" is literally projection * view * model, it can never disagree with the
+    // individual matrices, and uCameraPos always follows the selected camera.
+    const GLint viewLocation = locations_.location(program, "view");
     if (viewLocation >= 0) {
         glUniformMatrix4fv(viewLocation, 1, GL_FALSE, glm::value_ptr(camera.view));
     }
-    const GLint projectionLocation = glGetUniformLocation(program, "projection");
+    const GLint projectionLocation = locations_.location(program, "projection");
     if (projectionLocation >= 0) {
         glUniformMatrix4fv(projectionLocation, 1, GL_FALSE, glm::value_ptr(camera.projection));
     }
-    const GLint mvpLocation = glGetUniformLocation(program, "MVP");
+    const GLint mvpLocation = locations_.location(program, "MVP");
     if (mvpLocation >= 0) {
         const glm::mat4 mvp = camera.projection * camera.view * modelMatrix;
         glUniformMatrix4fv(mvpLocation, 1, GL_FALSE, glm::value_ptr(mvp));
     }
-    const GLint cameraLocation = glGetUniformLocation(program, "uCameraPos");
+    const GLint cameraLocation = locations_.location(program, "uCameraPos");
     if (cameraLocation >= 0) {
         glUniform3fv(cameraLocation, 1, glm::value_ptr(camera.position));
     }
-    const GLint modelLocation = glGetUniformLocation(program, "model");
+    const GLint modelLocation = locations_.location(program, "model");
     if (modelLocation >= 0) {
         // Phoenix shaders (bone_animation/bump_mapping/pbr_animation, etc.) declare a "model"
         // uniform for transforming normals/tangents into world space; like MVP/view/projection/
@@ -888,76 +1248,76 @@ void PreviewRenderer::uploadMeshTransforms(GLuint program, const ResolvedCamera&
 void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, int firstTextureUnit) {
     // Upload the material colors using Phoenix's exact uniform names (FR-016) so bump-mapping,
     // PBR, etc. shaders authored against Phoenix conventions work unmodified against imports.
-    const GLint ambientLocation = glGetUniformLocation(program, "Mat_Ka");
+    const GLint ambientLocation = locations_.location(program, "Mat_Ka");
     if (ambientLocation >= 0) {
         glUniform3fv(ambientLocation, 1, glm::value_ptr(material.colorAmbient));
     }
-    const GLint diffuseLocation = glGetUniformLocation(program, "Mat_Kd");
+    const GLint diffuseLocation = locations_.location(program, "Mat_Kd");
     if (diffuseLocation >= 0) {
         glUniform3fv(diffuseLocation, 1, glm::value_ptr(material.colorDiffuse));
     }
-    const GLint specularLocation = glGetUniformLocation(program, "Mat_Ks");
+    const GLint specularLocation = locations_.location(program, "Mat_Ks");
     if (specularLocation >= 0) {
         glUniform3fv(specularLocation, 1, glm::value_ptr(material.colorSpecular));
     }
-    const GLint specularStrengthLocation = glGetUniformLocation(program, "Mat_KsStrenght");
+    const GLint specularStrengthLocation = locations_.location(program, "Mat_KsStrenght");
     if (specularStrengthLocation >= 0) {
         glUniform1f(specularStrengthLocation, material.specularStrength);
     }
 
-    // Upload glTF's metallic-roughness workflow values for assets/shaders/mega_material.glsl.
+    // Upload glTF's metallic-roughness workflow values for assets/shaders/model_mega_material.glsl.
     // These come straight from the imported material (AI_MATKEY_METALLIC_FACTOR/ROUGHNESS_FACTOR
     // and whether dedicated metalness/roughness textures were found), overriding whatever the
     // user may have set in the Uniforms panel for these names so imported PBR materials render
     // with their authored values rather than the shader's generic 1.0/false defaults.
-    const GLint metallicFactorLocation = glGetUniformLocation(program, "metallicFactor");
+    const GLint metallicFactorLocation = locations_.location(program, "metallicFactor");
     if (metallicFactorLocation >= 0) {
         glUniform1f(metallicFactorLocation, material.metallicFactor);
     }
-    const GLint roughnessFactorLocation = glGetUniformLocation(program, "roughnessFactor");
+    const GLint roughnessFactorLocation = locations_.location(program, "roughnessFactor");
     if (roughnessFactorLocation >= 0) {
         glUniform1f(roughnessFactorLocation, material.roughnessFactor);
     }
-    const GLint hasPbrTexturesLocation = glGetUniformLocation(program, "hasPbrTextures");
+    const GLint hasPbrTexturesLocation = locations_.location(program, "hasPbrTextures");
     if (hasPbrTexturesLocation >= 0) {
         glUniform1i(hasPbrTexturesLocation, material.hasPbrTextures ? 1 : 0);
     }
-    const GLint hasDiffuseTextureLocation = glGetUniformLocation(program, "hasDiffuseTexture");
+    const GLint hasDiffuseTextureLocation = locations_.location(program, "hasDiffuseTexture");
     if (hasDiffuseTextureLocation >= 0) {
         glUniform1i(hasDiffuseTextureLocation, material.hasDiffuseTexture ? 1 : 0);
     }
-    const GLint transmissionFactorLocation = glGetUniformLocation(program, "transmissionFactor");
+    const GLint transmissionFactorLocation = locations_.location(program, "transmissionFactor");
     if (transmissionFactorLocation >= 0) {
         glUniform1f(transmissionFactorLocation, material.transmissionFactor);
     }
-    const GLint materialOpacityLocation = glGetUniformLocation(program, "materialOpacity");
+    const GLint materialOpacityLocation = locations_.location(program, "materialOpacity");
     if (materialOpacityLocation >= 0) {
         glUniform1f(materialOpacityLocation, material.opacity);
     }
-    const GLint hasNormalMapLocation = glGetUniformLocation(program, "hasNormalMap");
+    const GLint hasNormalMapLocation = locations_.location(program, "hasNormalMap");
     if (hasNormalMapLocation >= 0) {
         glUniform1i(hasNormalMapLocation, material.hasNormalMap ? 1 : 0);
     }
-    const GLint hasEmissiveTextureLocation = glGetUniformLocation(program, "hasEmissiveTexture");
+    const GLint hasEmissiveTextureLocation = locations_.location(program, "hasEmissiveTexture");
     if (hasEmissiveTextureLocation >= 0) {
         glUniform1i(hasEmissiveTextureLocation, material.hasEmissiveTexture ? 1 : 0);
     }
-    const GLint emissiveFactorLocation = glGetUniformLocation(program, "emissiveFactor");
+    const GLint emissiveFactorLocation = locations_.location(program, "emissiveFactor");
     if (emissiveFactorLocation >= 0) {
         glUniform3fv(emissiveFactorLocation, 1, glm::value_ptr(material.emissiveFactor));
     }
     // Selects Cook-Torrance PBR vs. classic Blinn-Phong shading automatically per material
-    // (assets/shaders/mega_material.glsl), and whether dedicated specular/height maps exist
+    // (assets/shaders/model_mega_material.glsl), and whether dedicated specular/height maps exist
     // (spec 008, FR-006).
-    const GLint hasPbrWorkflowLocation = glGetUniformLocation(program, "hasPbrWorkflow");
+    const GLint hasPbrWorkflowLocation = locations_.location(program, "hasPbrWorkflow");
     if (hasPbrWorkflowLocation >= 0) {
         glUniform1i(hasPbrWorkflowLocation, material.hasPbrWorkflow ? 1 : 0);
     }
-    const GLint hasSpecularMapLocation = glGetUniformLocation(program, "hasSpecularMap");
+    const GLint hasSpecularMapLocation = locations_.location(program, "hasSpecularMap");
     if (hasSpecularMapLocation >= 0) {
         glUniform1i(hasSpecularMapLocation, material.hasSpecularMap ? 1 : 0);
     }
-    const GLint hasHeightMapLocation = glGetUniformLocation(program, "hasHeightMap");
+    const GLint hasHeightMapLocation = locations_.location(program, "hasHeightMap");
     if (hasHeightMapLocation >= 0) {
         glUniform1i(hasHeightMapLocation, material.hasHeightMap ? 1 : 0);
     }
@@ -968,7 +1328,7 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, 
     // in which case embeddedImageData holds the still-encoded bytes to decode instead.
     int textureUnit = firstTextureUnit;
     for (auto& slot : material.textureSlots) {
-        const GLint location = glGetUniformLocation(program, slot.shaderUniformName.c_str());
+        const GLint location = locations_.location(program, slot.shaderUniformName);
         if (location < 0) {
             continue;
         }
@@ -993,7 +1353,7 @@ void PreviewRenderer::bindMeshMaterial(ModelMaterial& material, GLuint program, 
 }
 
 bool PreviewRenderer::isMaterialTransparent(const ModelMaterial& material) {
-    // Mirrors the alpha computed in mega_material.glsl's fragment shader
+    // Mirrors the alpha computed in model_mega_material.glsl's fragment shader
     // (min(materialOpacity, 1 - transmissionFactor)): anything below fully opaque needs blending
     // and must be drawn after - not intermixed with - the opaque geometry.
     const float alpha = std::min(material.opacity, 1.0F - material.transmissionFactor);

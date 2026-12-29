@@ -149,7 +149,8 @@ PreviewPrimitive makeSphere() {
             const glm::vec3 b {std::cos(phi0) * std::cos(theta1), std::sin(phi0), std::cos(phi0) * std::sin(theta1)};
             const glm::vec3 c {std::cos(phi1) * std::cos(theta1), std::sin(phi1), std::cos(phi1) * std::sin(theta1)};
             const glm::vec3 d {std::cos(phi1) * std::cos(theta0), std::sin(phi1), std::cos(phi1) * std::sin(theta0)};
-            appendQuad(primitive, a, b, c, d, {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1});
+            // Counter-clockwise seen from outside, so the generated face normals point outwards.
+            appendQuad(primitive, a, d, c, b, {u0, v0}, {u0, v1}, {u1, v1}, {u1, v0});
         }
     }
     return primitive;
@@ -170,13 +171,13 @@ PreviewPrimitive makeCylinder() {
         const glm::vec3 b1 {std::cos(theta1), -1.0F, std::sin(theta1)};
         const glm::vec3 t1 {std::cos(theta1), 1.0F, std::sin(theta1)};
         const glm::vec3 t0 {std::cos(theta0), 1.0F, std::sin(theta0)};
-        appendQuad(primitive, b0, b1, t1, t0, {u0, 0.0F}, {u1, 0.0F}, {u1, 1.0F}, {u0, 1.0F});
+        appendQuad(primitive, b0, t0, t1, b1, {u0, 0.0F}, {u0, 1.0F}, {u1, 1.0F}, {u1, 0.0F});
 
         const glm::vec2 capCenter {0.5F, 0.5F};
         const glm::vec2 capUv0 {0.5F + 0.5F * std::cos(theta0), 0.5F + 0.5F * std::sin(theta0)};
         const glm::vec2 capUv1 {0.5F + 0.5F * std::cos(theta1), 0.5F + 0.5F * std::sin(theta1)};
-        appendTriangleWithUv(primitive, {0.0F, 1.0F, 0.0F}, t0, t1, capCenter, capUv0, capUv1);
-        appendTriangleWithUv(primitive, {0.0F, -1.0F, 0.0F}, b1, b0, capCenter, capUv1, capUv0);
+        appendTriangleWithUv(primitive, {0.0F, 1.0F, 0.0F}, t1, t0, capCenter, capUv1, capUv0);
+        appendTriangleWithUv(primitive, {0.0F, -1.0F, 0.0F}, b0, b1, capCenter, capUv0, capUv1);
     }
     return primitive;
 }
@@ -205,8 +206,8 @@ PreviewPrimitive makeTorus() {
             };
             appendQuad(
                 primitive,
-                point(phi0, theta0), point(phi1, theta0), point(phi1, theta1), point(phi0, theta1),
-                {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1});
+                point(phi0, theta0), point(phi0, theta1), point(phi1, theta1), point(phi1, theta0),
+                {u0, v0}, {u0, v1}, {u1, v1}, {u1, v0});
         }
     }
     return primitive;

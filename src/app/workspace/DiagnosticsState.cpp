@@ -1,4 +1,5 @@
 #include "app/workspace/DiagnosticsState.h"
+#include <algorithm>
 
 namespace shadereditor {
 namespace {
@@ -18,6 +19,10 @@ void DiagnosticsState::addError(std::string message) {
 }
 
 void DiagnosticsState::clearShaderErrors() { shaderErrors_.clear(); }
+void DiagnosticsState::clearShaderErrors(const std::string& stage) {
+    const std::string prefix = "[error] " + stage + ": ";
+    std::erase_if(shaderErrors_, [&](const std::string& message) { return message.starts_with(prefix); });
+}
 
 void DiagnosticsState::clear() {
     messages_.clear();

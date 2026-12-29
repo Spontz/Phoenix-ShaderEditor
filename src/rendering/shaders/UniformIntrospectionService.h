@@ -9,6 +9,6 @@ namespace shadereditor {
 // Extracts editable uniform metadata from shader source code.
 class UniformIntrospectionService {
   public:
-    std::vector<UniformDefinition> discover(const ShaderPairDocument& document) const;
+    std::vector<UniformDefinition> discover(const ShaderPairDocument& document, bool postProcess = false) const;
 };
 }  // namespace shadereditor

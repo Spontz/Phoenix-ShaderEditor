@@ -6,14 +6,17 @@
 #include "rendering/models/ModelDocument.h"
 #include "rendering/models/SkeletalAnimator.h"
 #include "rendering/opengl/PreviewCamera.h"
+#include "rendering/opengl/UniformLocationCache.h"
 #include "rendering/shaders/RenderSession.h"
 #include "rendering/shaders/ShaderProgramService.h"
 #include "rendering/shaders/UniformDefinition.h"
 
 #include <glad/glad.h>
 
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +27,7 @@ class PreviewRenderer {
   public:
     PreviewRenderer() = default;
     ~PreviewRenderer();
+    void releaseOpenGlResources();
 
     // Validates shaders and refreshes CPU-side preview state.
     RenderSession updatePreview(const ShaderPairDocument& document,
@@ -36,6 +40,12 @@ class PreviewRenderer {
                               const std::vector<UniformDefinition>& uniforms,
                               int width,
                               int height);
+    bool updatePostProcess(const ShaderPairDocument& document, std::string& errorMessage);
+    // View distance of the surface at the center of the last frame (nullopt over the background).
+    [[nodiscard]] std::optional<float> viewDistanceAtCenter() const;
+    void setPostProcessUniforms(const std::vector<UniformDefinition>& uniforms) {
+        postProcessUniforms_ = uniforms;
+    }
 
     // Makes `document` the active render target as RenderTargetKind::Model. The renderer takes
     // ownership of the CPU-side mesh data and lazily creates GPU buffers/textures for it the
@@ -60,13 +70,13 @@ class PreviewRenderer {
     // Read-only access to the cached model so WorkspaceController can build a ModelInfoSummary
     // without re-importing the file. Null when no model has been loaded.
     [[nodiscard]] const ModelDocument* activeModel() const { return activeModel_.get(); }
-    // Returns the cached model's bind-pose bounding radius so WorkspaceController can restore
-    // model-proportional camera framing after temporarily switching to a primitive.
+    // Bounds of the loaded model in the pose it is first drawn in (skinned models included), so
+    // WorkspaceController can frame it and restore that framing after showing a primitive.
     [[nodiscard]] float activeModelBoundingRadius() const {
-        return activeModel_ == nullptr ? 0.0F : activeModel_->boundingRadius();
+        return activeModel_ == nullptr ? 0.0F : modelBounds_.radius;
     }
     [[nodiscard]] glm::vec3 activeModelBoundsCenter() const {
-        return activeModel_ == nullptr ? glm::vec3(0.0F) : activeModel_->boundsCenter();
+        return activeModel_ == nullptr ? glm::vec3(0.0F) : modelBounds_.center;
     }
 
   private:
@@ -84,6 +94,21 @@ class PreviewRenderer {
         GLuint boneIdVbo {0};
         GLuint boneWeightVbo {0};
         GLsizei vertexCount {0};
+        glm::vec3 boundsCenter {0.0F};
+        float boundsRadius {1.0F};
+    };
+
+    // Initial value of one material uniform (vec3 and float use `value`, bool uses `flag`).
+    struct MaterialDefault {
+        GLint location {-1};
+        int components {1};
+        std::array<float, 3> value {};
+    };
+
+    // Bounding sphere of what is being drawn; lets depth effects work at any scene scale.
+    struct SceneBounds {
+        glm::vec3 center {0.0F};
+        float radius {1.0F};
     };
 
     // GPU handles + CPU vertex/index counts for one imported ModelMesh.
@@ -105,9 +130,20 @@ class PreviewRenderer {
     bool ensureFramebuffer(int width, int height, std::string& errorMessage);
     bool ensureMesh(const PreviewPrimitive& primitive, std::string& errorMessage);
     bool ensureModelGpuResources(std::string& errorMessage);
-    int applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms);
-    // Binds one imported mesh's textures/material colors/bone matrices and issues its draw call.
-    static void uploadMeshTransforms(GLuint program, const ResolvedCamera& camera, const glm::mat4& modelMatrix);
+    int applyUniforms(GLuint program, const RenderSession& session, const std::vector<UniformDefinition>& uniforms,
+                      int firstTextureUnit = 0, bool postProcess = false, std::string* errorMessage = nullptr);
+    bool renderPostProcess(RenderSession& session, const ResolvedCamera& camera, const SceneBounds& bounds,
+                           int width, int height);
+    // Uploads the camera and per-mesh matrices a material shader declares.
+    void uploadMeshTransforms(GLuint program, const ResolvedCamera& camera, const glm::mat4& modelMatrix);
+    // Framebuffer the scene pass draws into: the multisampled one when available.
+    [[nodiscard]] GLuint sceneFramebuffer() const { return msaaFramebuffer_ != 0 ? msaaFramebuffer_ : framebuffer_; }
+    // Copies the multisampled color and depth into the textures the post pass and UI sample.
+    void resolveSceneFramebuffer(int width, int height);
+    void createMultisampleTargets(int width, int height);
+    void destroyModelBuffers();
+    // Bounding sphere of the model in the pose it is first drawn in (skinning/node placement).
+    [[nodiscard]] SceneBounds computeModelBounds(const ModelDocument& document) const;
     // Binds one material's uniforms and textures. Called once per material group, not per mesh.
     void bindMeshMaterial(ModelMaterial& material, GLuint program, int firstTextureUnit);
     // Mesh indices ordered so that meshes sharing a material are drawn consecutively, with every
@@ -118,6 +154,11 @@ class PreviewRenderer {
     static bool isMaterialTransparent(const ModelMaterial& material);
     void renderPrimitive(const PreviewPrimitive& primitive, GLuint program, int width, int height, const glm::vec4& clearColor);
     void beginModelFrame(GLuint program, int width, int height, const glm::vec4& clearColor);
+    // Remembers the GLSL initial values of the per-mesh material uniforms of a new program.
+    void captureMaterialDefaults(GLuint program);
+    // Primitives have no imported material: restore the shader defaults (an imported model may
+    // have left its values in the program) and flag the textures the user loaded by hand.
+    void applyPrimitiveMaterial(const std::vector<UniformDefinition>& uniforms);
     GLuint textureForPath(const std::filesystem::path& path);
     // Decodes and uploads a texture embedded directly in the model file (glTF/.glb), caching it
     // by a hash of its encoded bytes since it has no file path to key on.
@@ -135,6 +176,20 @@ class PreviewRenderer {
     GLuint framebuffer_ {0};
     GLuint colorTexture_ {0};
     GLuint depthStencilBuffer_ {0};
+    GLuint postProgram_ {0};
+    GLuint postFramebuffer_ {0};
+    GLuint postColorTexture_ {0};
+    GLuint postVao_ {0};
+    GLuint postVbo_ {0};
+    std::vector<UniformDefinition> postProcessUniforms_;
+    UniformLocationCache locations_;
+    std::vector<MaterialDefault> materialDefaults_;
+    GLuint msaaFramebuffer_ {0};
+    GLuint msaaColorBuffer_ {0};
+    GLuint msaaDepthBuffer_ {0};
+    GLuint mipmapSampler_ {0};
+    SceneBounds modelBounds_;
+    glm::mat4 frameProjection_ {1.0F};  // projection of the last rendered frame
     int framebufferWidth_ {0};
     int framebufferHeight_ {0};
     std::string compiledVertexSource_;

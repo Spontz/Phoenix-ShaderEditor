@@ -27,6 +27,7 @@ struct UniformDefinition {
     UniformValue defaultValue {0.0F};
     UniformValue currentValue {0.0F};
     bool editable {true};
+    bool isArray {false};
     std::string validationRule;
     // Set to PhoenixAuto when this uniform is recognized as one of Phoenix's auto-populated
     // engine variables; such uniforms are never user-editable (editable is forced to false)

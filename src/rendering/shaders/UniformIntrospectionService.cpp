@@ -86,7 +86,7 @@ bool isPhoenixAutoUniform(const std::string& name, const std::string& type) {
     if (name == "emissiveFactor" && type == "vec3") {
         return true;
     }
-    // Spec 008 (mega_material.glsl): hasPbrWorkflow/hasSpecularMap/hasHeightMap are auto-supplied
+    // Spec 008 (model_mega_material.glsl): hasPbrWorkflow/hasSpecularMap/hasHeightMap are auto-supplied
     // per-mesh from the imported material's actual data (see AssimpModelLoader/
     // PreviewRenderer::bindMeshMaterial), exactly like hasPbrTextures/hasNormalMap above, so they
     // must be recognized here too to avoid the same "unresponsive slider" bug.
@@ -222,7 +222,7 @@ std::optional<UniformValue> literalInitializer(const std::string& type, std::str
     return std::nullopt;
 }
 
-void collectUniforms(const std::string& source, std::vector<UniformDefinition>& uniforms) {
+void collectUniforms(const std::string& source, std::vector<UniformDefinition>& uniforms, bool postProcess) {
     std::istringstream input(withoutComments(source));
     std::string token;
     while (input >> token) {
@@ -246,7 +246,7 @@ void collectUniforms(const std::string& source, std::vector<UniformDefinition>& 
             // Engine-managed matrices are uploaded every frame by PreviewRenderer from the active
             // camera, so they must never be discovered as user-editable uniforms (FR-012). Phoenix
             // declares "view"/"projection" the same way it declares "model"/"MVP".
-            if (name == "MVP" || name == "uCameraPos" || name == "model" || name == "view" || name == "projection") {
+            if (!postProcess && (name == "MVP" || name == "uCameraPos" || name == "model" || name == "view" || name == "projection")) {
                 continue;
             }
             if (std::any_of(uniforms.begin(), uniforms.end(), [&name](const UniformDefinition& existing) {
@@ -255,11 +255,12 @@ void collectUniforms(const std::string& source, std::vector<UniformDefinition>& 
                 continue;
             }
             UniformDefinition uniform = makeUniformDefinition(type, name);
+            uniform.isArray = bracketPosition != std::string::npos;
             if (const auto value = literalInitializer(type, initializer)) {
                 uniform.defaultValue = *value;
                 uniform.currentValue = *value;
             }
-            if (isPhoenixAutoUniform(name, type)) {
+            if (!postProcess && isPhoenixAutoUniform(name, type)) {
                 // Auto-uniforms are computed by the engine every frame, so the Uniforms panel
                 // must never let the user edit them directly (FR-012).
                 uniform.provenance = UniformProvenance::PhoenixAuto;
@@ -271,10 +272,10 @@ void collectUniforms(const std::string& source, std::vector<UniformDefinition>& 
 }
 }
 
-std::vector<UniformDefinition> UniformIntrospectionService::discover(const ShaderPairDocument& document) const {
+std::vector<UniformDefinition> UniformIntrospectionService::discover(const ShaderPairDocument& document, bool postProcess) const {
     std::vector<UniformDefinition> uniforms;
-    collectUniforms(document.vertexSource, uniforms);
-    collectUniforms(document.fragmentSource, uniforms);
+    collectUniforms(document.vertexSource, uniforms, postProcess);
+    collectUniforms(document.fragmentSource, uniforms, postProcess);
     return uniforms;
 }
 }  // namespace shadereditor

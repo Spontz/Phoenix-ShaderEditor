@@ -1,6 +1,7 @@
 #include "catch2/catch_test_macros.hpp"
 
 #include "rendering/models/AssimpModelLoader.h"
+#include "rendering/models/ModelCameraResolver.h"
 
 #include <filesystem>
 
@@ -8,6 +9,28 @@ namespace {
 std::filesystem::path modelPath(const char* relative) {
     return std::filesystem::path(SHADEREDITOR_SOURCE_DIR) / "assets" / "models" / relative;
 }
+}
+
+TEST_CASE("showcase models import with animated cameras") {
+    for (const char* relative : {"CobraRoadster/CobraRoadster.glb", "CyberpunkCity/CyberpunkCity.glb"}) {
+        const auto result = shadereditor::AssimpModelLoader {}.load(modelPath(relative));
+        REQUIRE(result.success);
+        const auto& document = result.document;
+        REQUIRE(document.animations.size() == 1);
+        REQUIRE(document.cameras.size() == 3);
+        for (int camera = 0; camera < 3; ++camera) {
+            const auto view = [&](float seconds) {
+                const auto resolved = shadereditor::ModelCameraResolver {}.resolve(
+                    document, camera, seconds, 0, shadereditor::AnimationLoopMode::Loop, 16.0F / 9.0F, 0.8F, 0.1F, 100.0F);
+                REQUIRE(resolved.has_value());
+                return resolved->view;
+            };
+            REQUIRE(view(0.0F) != view(4.0F));
+        }
+        for (const auto& material : document.materials) {
+            REQUIRE(material.hasPbrWorkflow);
+        }
+    }
 }
 
 TEST_CASE("AssimpModelLoader imports the bundled animated Fox model") {
@@ -86,7 +109,7 @@ TEST_CASE("AssimpModelLoader imports the bundled animated CesiumMan (PBR) model"
     REQUIRE(!result.document.animations.empty());
 
     // Spec 008: CesiumMan is a genuine glTF PBR asset (authors metallic/roughness factors), so
-    // mega_material.glsl must be able to tell it apart from a classic Ka/Kd/Ks material and
+    // model_mega_material.glsl must be able to tell it apart from a classic Ka/Kd/Ks material and
     // automatically pick the Cook-Torrance shading path for it.
     bool foundPbrWorkflowMaterial = false;
     for (const auto& material : result.document.materials) {
