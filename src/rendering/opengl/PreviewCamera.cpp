@@ -2,8 +2,11 @@
 
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
+
+#include <algorithm>
 
 namespace shadereditor {
 // Orbit moves the free camera around the target; it must never touch the model matrix, because
@@ -32,10 +35,12 @@ glm::mat4 PreviewCamera::view(const PreviewInteractionState& interactionState) c
 glm::mat4 PreviewCamera::projection(const PreviewInteractionState& interactionState, float aspectRatio) const {
     const float safeAspectRatio = aspectRatio > 0.0F ? aspectRatio : 1.0F;
     // Near/far clip planes scale with sceneScale so imported models much larger or smaller than
-    // the ~1-unit built-in primitives are neither clipped by a too-near far plane nor z-fighting
-    // against a near plane that is too far away relative to their size.
-    const float nearPlane = 0.05F * interactionState.sceneScale;
-    const float farPlane = 200.0F * interactionState.sceneScale;
+    // the ~1-unit built-in primitives are neither clipped nor z-fighting. Inside the scene bounds
+    // (flying through a city, say) the near plane shrinks so nearby walls are not cut away.
+    const float scale = interactionState.sceneScale;
+    const float outside = glm::distance(position(interactionState), interactionState.sceneCenter) - scale;
+    const float nearPlane = std::clamp(outside * 0.5F, 0.001F * scale, 0.05F * scale);
+    const float farPlane = 200.0F * scale;
     return glm::perspective(glm::radians(45.0F), safeAspectRatio, nearPlane, farPlane);
 }
 

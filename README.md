@@ -49,6 +49,13 @@ tool panels in a dockable Dear ImGui layout.
     world axes (Y up, as in shaders); click an axis to view from it (click the
     facing axis to flip), or drag the gizmo to orbit
   - `Reset View`: restore the default framing
+- Fly mode (`Fly mode (F)` button, or `F` with the Render panel focused): walk
+  through models like in a game
+  - Mouse looks around; `W`/`A`/`S`/`D` move, `E`/`Space` go up, `Q`/`C` go down
+  - `Shift` moves faster, the mouse wheel changes the speed (scaled to the model
+    size), `P` plays or pauses, `Esc` or `F` leaves
+  - Starting from a model camera continues from its current view with the free
+    camera; leaving keeps the view and orbits around the surface you look at
 - GLM-based math pipeline for preview transforms and uniform upload
 - Phoenix-compatible engine-provided shader uniforms and vertex attributes
 - Commented bundled shaders with default values for their editable uniforms:
@@ -479,6 +486,10 @@ the Debug target before starting the application.
 
    Use the axis gizmo in the top-right corner for front, side or top views. With
    a model camera selected, the gizmo only shows its orientation.
+
+   To explore from inside, for example the streets of `CyberpunkCity.glb`,
+   choose `Camera_Street`, press `F` and move with `WASD` and the mouse. There is
+   no collision detection, so you can fly through walls.
 8. To filter the whole image, switch to the `Post-processing` tab, open a
    `post/post_*.glsl` file and press `Update Shader`. Open
    `post_passthrough.glsl` to remove the effect.

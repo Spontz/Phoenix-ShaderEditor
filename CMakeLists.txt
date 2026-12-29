@@ -72,6 +72,7 @@ add_custom_target(shader_editor_version_header ALL
 add_library(shader_editor_core STATIC
     third_party/imgui_color_text_edit/TextEditor.cpp
     src/app/application/Application.cpp
+    src/app/platform/FlyModeInput.cpp
     src/app/platform/WindowContext.cpp
     src/app/workspace/DiagnosticsState.cpp
     src/app/workspace/UniformState.cpp

@@ -11,6 +11,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+import cobra_interior
 import common as c
 
 FRAMES = 600  # 20 s at 30 fps; divides the editor's default 60 s section
@@ -53,7 +54,6 @@ tail = c.make_material("tail_lens", color=(0.4, 0.0, 0.0), roughness=0.1, emissi
 amber = c.make_material("amber_lens", color=(0.6, 0.25, 0.0), roughness=0.1, emission=(0.3, 0.12, 0.0))
 white = c.make_material("decal_white", color=(0.8, 0.8, 0.78), roughness=0.35)
 black_decal = c.make_material("decal_black", color=(0.01, 0.01, 0.01), roughness=0.3)
-dial = c.make_material("dial", color=(0.02, 0.02, 0.02), roughness=0.2, emission=(0.02, 0.09, 0.07))
 
 
 def paint_uv(v):
@@ -89,9 +89,17 @@ def station(x):
 
 def cross_section(x, shrink=1.0, center_z=None):
     w, zm, zf, zv, zh, zb = station(x)
+    # Around the windshield the hood bulge and its valleys merge into one smooth cowl arc.
+    blend = min(max(min((0.85 - x) / 0.5, (x + 0.6) / 0.5), 0.0), 1.0)
+    blend = blend * blend * (3.0 - 2.0 * blend)
+
+    def cowl(a, z):
+        return z + blend * (zh + (zf - zh) * (a / 0.8) ** 2 - z)
+
     half = [(0.0, zb), (0.45 * w, zb), (0.80 * w, zb + 0.005), (0.95 * w, zb + 0.07), (0.995 * w, zm - 0.10),
-            (w, zm + 0.02), (0.95 * w, zm + 0.55 * (zf - zm)), (0.80 * w, zf), (0.62 * w, 0.5 * (zf + zv) + 0.008),
-            (0.42 * w, zv + 0.004), (0.2 * w, 0.5 * (zv + zh) + 0.01), (0.0, zh)]
+            (w, zm + 0.02), (0.95 * w, zm + 0.55 * (zf - zm)), (0.80 * w, zf),
+            (0.62 * w, cowl(0.62, 0.5 * (zf + zv) + 0.008)), (0.42 * w, cowl(0.42, zv + 0.004)),
+            (0.2 * w, cowl(0.2, 0.5 * (zv + zh) + 0.01)), (0.0, zh)]
     mirrored_start = [(-half[1][0], half[1][1])]
     mirrored_end = [(-half[-2][0], half[-2][1])]
     control = [Vector((y, z, 0)) for y, z in mirrored_start + half + mirrored_end]
@@ -297,38 +305,52 @@ for side in (-1, 1):
                 (start_x - 0.06, side * 0.875, 0.43), (start_x - 0.14, y + side * (k - 1.5) * 0.012, 0.30),
                 (start_x - 0.26, y, 0.235)]
         statics.append(c.tube(c.catmull_rom(path, 10), 0.027, chrome, sides=12))
-    statics.append(c.tube([(0.50, y, 0.235), (0.25, y, 0.23), (-0.55, y, 0.23), (-0.68, y, 0.23)],
+    # Like on the 427 S/C, the pipes stop ahead of the rear wheel arch (which starts near x = -0.70).
+    statics.append(c.tube([(0.50, y, 0.235), (0.25, y, 0.23), (-0.40, y, 0.23), (-0.52, y, 0.23)],
                           [0.052, 0.068, 0.068, 0.045], chrome, sides=24))
-    statics.append(c.revolve([(0.045, -0.09), (0.047, 0.07), (0.056, 0.09), (0.05, 0.10), (0.04, 0.09),
-                              (0.038, -0.05)], 32, chrome, center=(-0.76, y, 0.23), axis="X"))
-    statics.append(c.revolve([(0.001, -0.04), (0.038, -0.04)], 24, matte, center=(-0.74, y, 0.23), axis="X"))
+    # Tail tip: the flared mouth is at -X, so it ends at x = -0.66.
+    statics.append(c.revolve([(0.038, 0.05), (0.04, -0.09), (0.05, -0.10), (0.056, -0.09), (0.047, -0.07),
+                              (0.045, 0.09)], 32, chrome, center=(-0.56, y, 0.23), axis="X"))
+    statics.append(c.revolve([(0.001, -0.04), (0.038, -0.04)], 24, matte, center=(-0.58, y, 0.23), axis="X"))
     for k in range(9):  # heat shield straps
         statics.append(c.revolve([(0.076 + 0.004 * math.sin(a), 0.011 * math.cos(a))
                                   for a in np.linspace(0, 2 * math.pi, 9)], 32, matte,
-                                 center=(0.14 - k * 0.07, y, 0.23), axis="X"))
+                                 center=(0.14 - k * 0.065, y, 0.23), axis="X"))
 
 
 # --- Windshield, mirrors, roll bar ------------------------------------------------------
 
+WINDSHIELD_HALF_WIDTH = 0.61
+
+
 def windshield_point(y, s):
+    """Point of the screen at lateral position y; s runs from the base (0) to the top edge (1)."""
     curve = (y / 0.66) ** 2
-    return Vector((0.30 - 0.11 * curve - 0.17 * s, y * (1.0 - 0.04 * s), 0.795 + (0.31 - 0.02 * curve) * s))
+    base_x = 0.30 - 0.11 * curve
+    base_z = top_point(base_x, y).z + 0.008  # the lower frame rests on the curved scuttle
+    top_z = 1.105 - 0.02 * curve
+    return Vector((base_x - 0.17 * s, y * (1.0 - 0.04 * s), base_z + (top_z - base_z) * s))
 
 
+half = WINDSHIELD_HALF_WIDTH
 columns, rows = 32, 8
-glass_vertices = [windshield_point(-0.64 + 1.28 * i / columns, j / rows)
+glass_vertices = [windshield_point((half - 0.01) * (2 * i / columns - 1), j / rows)
                   for j in range(rows + 1) for i in range(columns + 1)]
 glass_faces = [(j * (columns + 1) + i, j * (columns + 1) + i + 1, (j + 1) * (columns + 1) + i + 1,
                 (j + 1) * (columns + 1) + i) for j in range(rows) for i in range(columns)]
 statics.append(c.add_mesh("windshield", glass_vertices, glass_faces, glass))
-frame = [windshield_point(-0.65 + 1.3 * i / 40, 0.0) for i in range(41)]
-frame += [windshield_point(0.65, j / 10) for j in range(1, 11)]
-frame += [windshield_point(0.65 - 1.3 * i / 40, 1.0) for i in range(1, 41)]
-frame += [windshield_point(-0.65, 1.0 - j / 10) for j in range(1, 10)]
+frame = [windshield_point(half * (i / 20 - 1), 0.0) for i in range(41)]
+frame += [windshield_point(half, j / 10) for j in range(1, 11)]
+frame += [windshield_point(half * (1 - i / 20), 1.0) for i in range(1, 41)]
+frame += [windshield_point(-half, 1.0 - j / 10) for j in range(1, 10)]
 statics.append(c.tube(frame, 0.017, chrome, sides=12, closed=True))
-for side in (-1, 1):
-    statics.append(c.tube([(0.22, side * 0.66, 0.77), (0.13, side * 0.67, 0.93), (0.05, side * 0.655, 1.03)],
-                          0.014, chrome, sides=8))
+for side in (-1, 1):  # side stanchions bolted to the body
+    foot = top_point(windshield_point(side * half, 0.0).x, side * (half + 0.035))
+    outward = Vector((0.0, side * 0.02, 0.0))
+    statics.append(c.tube([foot, windshield_point(side * half, 0.35) + outward,
+                           windshield_point(side * half, 0.75) + outward], 0.014, chrome, sides=8))
+    statics.append(c.revolve([(0.001, -0.02), (0.028, -0.02), (0.024, 0.008), (0.001, 0.012)], 24, chrome,
+                             center=foot, axis="Z"))
 # Bullet mirror on the driver's side (left, +Y).
 mirror = side_point(0.52, 0.70, 1)
 statics.append(c.tube([mirror, mirror + Vector((0.0, 0.05, 0.11))], 0.012, chrome, sides=8))
@@ -343,46 +365,8 @@ statics.append(c.tube([(-0.80, 0.29, 1.16), (-1.25, 0.34, 0.80)], 0.022, chrome,
 
 # --- Interior ------------------------------------------------------------------------
 
-statics.append(c.box((-0.26, 0, 0.34), (0.90, 1.14, 0.03), matte))
-statics.append(c.box((-0.26, 0, 0.43), (0.88, 0.16, 0.18), leather, bevel=0.05))  # transmission tunnel
-for side in (-1, 1):
-    y = side * 0.31
-    statics.append(c.box((-0.33, y, 0.45), (0.46, 0.36, 0.11), leather, bevel=0.05))
-    statics.append(c.box((-0.60, y, 0.66), (0.13, 0.36, 0.50), leather, bevel=0.06,
-                         rotation=(0, math.radians(-13), 0)))
-    statics.append(c.box((-0.68, y, 0.91), (0.09, 0.19, 0.12), leather, bevel=0.035,
-                         rotation=(0, math.radians(-10), 0)))
-    for offset in (-0.17, 0.17):  # side bolsters
-        statics.append(c.tube(c.catmull_rom([(-0.15, y + offset, 0.52), (-0.50, y + offset, 0.53),
-                                             (-0.58, y + offset, 0.66), (-0.63, y + offset, 0.86)], 8),
-                              0.035, leather, sides=12))
-    for k in (-0.07, 0.0, 0.07):  # pleats
-        statics.append(c.tube([(-0.14, y + k, 0.508), (-0.46, y + k, 0.508), (-0.545, y + k, 0.66),
-                               (-0.60, y + k, 0.86)], 0.004, matte, sides=6))
-
-statics.append(c.box((0.11, 0, 0.70), (0.12, 1.10, 0.15), matte, bevel=0.03))
-for y, radius in ((0.36, 0.055), (0.22, 0.055), (0.05, 0.036), (-0.04, 0.036), (-0.13, 0.036)):
-    statics.append(c.revolve([(0.001, -0.012), (radius, -0.012)], 24, dial, center=(0.055, y, 0.71), axis="X"))
-    statics.append(c.revolve([(radius + 0.007 * math.cos(a), -0.012 + 0.007 * math.sin(a))
-                              for a in np.linspace(0, 2 * math.pi, 9)], 24, chrome, center=(0.055, y, 0.71), axis="X"))
-
-hub = Vector((-0.09, 0.31, 0.75))
-tilt = math.radians(22)
-wheel_axes = (Vector((0, 1, 0)), Vector((math.sin(tilt), 0, math.cos(tilt))))
-
-
-def steering_point(angle, radius):
-    return hub + wheel_axes[0] * radius * math.cos(angle) + wheel_axes[1] * radius * math.sin(angle)
-
-
-statics.append(c.tube([steering_point(2 * math.pi * k / 48, 0.17) for k in range(48)], 0.017, matte,
-                      sides=10, closed=True))
-for angle in (math.radians(0), math.radians(180), math.radians(270)):
-    statics.append(c.tube([hub, steering_point(angle, 0.165)], 0.008, chrome, sides=8))
-statics.append(c.tube([hub, hub + Vector((0.2, 0, -0.07))], 0.018, chrome, sides=10))
-statics.append(c.tube([(-0.12, 0.0, 0.50), (-0.14, 0.0, 0.63)], 0.012, chrome, sides=8))  # gear lever
-statics.append(c.revolve([(0.001, -0.028), (0.022, -0.018), (0.028, 0.0), (0.022, 0.018), (0.001, 0.028)],
-                         20, matte, center=(-0.14, 0.0, 0.65), axis="Z"))
+statics.extend(cobra_interior.build({"chrome": chrome, "alloy": alloy, "matte": matte, "leather": leather,
+                                     "rubber": rubber}, top_point))
 
 
 # --- Door roundels with a racing number ------------------------------------------------

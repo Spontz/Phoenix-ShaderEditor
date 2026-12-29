@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/workspace/DiagnosticsState.h"
+#include "app/workspace/FlyInput.h"
 #include "app/workspace/PlaybackClockState.h"
 #include "app/workspace/PreviewInteractionState.h"
 #include "app/workspace/UniformState.h"
@@ -57,6 +58,14 @@ class WorkspaceController {
     void lookFrom(const glm::vec3& direction);
     void zoomPreview(float wheelDelta);
     void resetPreviewInteraction();
+
+    // Fly mode: first person navigation of the free camera. Starting it from a scene camera
+    // takes over that camera's view; orbit, pan, zoom and the gizmo are ignored meanwhile.
+    void enterFlyMode();
+    void updateFlyMode(const FlyInput& input);
+    // Leaves the camera in place and moves the orbit pivot to the surface being looked at.
+    void exitFlyMode();
+    [[nodiscard]] bool flying() const { return flying_; }
 
     // Playback transport controls for Phoenix's time-based auto-uniforms ("t"/"tend"/"beat").
     void playPreview();
@@ -119,7 +128,10 @@ class WorkspaceController {
     [[nodiscard]] bool usingSceneCamera() const {
         return renderSession_.renderTargetKind == RenderTargetKind::Model && renderSession_.activeCameraIndex >= 0;
     }
+    // Orbit/pan/zoom/reset do not apply while a scene camera or fly mode drives the view.
+    [[nodiscard]] bool freeCameraLocked() const { return usingSceneCamera() || flying_; }
 
+    bool flying_ {false};
     DiagnosticsState& diagnostics_;
     ShaderFileService fileService_;
     UniformIntrospectionService introspectionService_;

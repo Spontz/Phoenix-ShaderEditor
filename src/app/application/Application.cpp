@@ -339,7 +339,52 @@ void Application::registerPanels() {
     dockspaceHost_.registerPanel("model-info");
 }
 
+void Application::startFlyMode() {
+    renderViewPanel_.enterFlyMode();
+    flyModeInput_.capture(windowContext_.window());
+}
+
+void Application::stopFlyMode() {
+    flyModeInput_.release(windowContext_.window());
+    renderViewPanel_.exitFlyMode();
+}
+
+void Application::updateFlyMode() {
+    if (!flyModeInput_.active()) {
+        return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    FlyInput input;
+    if (!flyModeInput_.poll(windowContext_.window(), io.MouseWheel, io.DeltaTime, input)) {
+        stopFlyMode();
+        return;
+    }
+    renderViewPanel_.updateFlyMode(input);
+}
+
+void Application::drawFlyOverlay(const ImVec2& imageMin, const ImVec2& imageSize) {
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    const ImVec2 center(imageMin.x + imageSize.x * 0.5F, imageMin.y + imageSize.y * 0.5F);
+    drawList->AddCircleFilled(center, 2.5F, IM_COL32(255, 255, 255, 220));
+    drawList->AddCircle(center, 3.5F, IM_COL32(0, 0, 0, 160));
+
+    char speed[32] {};
+    std::snprintf(speed, sizeof(speed), "x%.2f", workspace_.renderSession().interactionState.flySpeed);
+    const std::string help = std::string("FLY MODE - WASD move, E/Space up, Q/C down, Shift fast\n") +
+                             "Wheel speed " + speed + ", P play/pause, Esc or F exit";
+    const ImVec2 textSize = ImGui::CalcTextSize(help.c_str());
+    const ImVec2 textPosition(imageMin.x + 10.0F, imageMin.y + imageSize.y - textSize.y - 10.0F);
+    drawList->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
+    drawList->AddRectFilled(ImVec2(textPosition.x - 6.0F, textPosition.y - 4.0F),
+                            ImVec2(textPosition.x + textSize.x + 6.0F, textPosition.y + textSize.y + 4.0F),
+                            IM_COL32(0, 0, 0, 160), 4.0F);
+    drawList->AddText(textPosition, IM_COL32(255, 255, 255, 230), help.c_str());
+    drawList->PopClipRect();
+}
+
 void Application::drawUi() {
+    // Camera movement is applied first so the preview renders this frame's position.
+    updateFlyMode();
     // Keyboard shortcuts are dispatched before panels draw so menu actions and buttons stay in sync.
     if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
         shaderEditorPanel_.pressCtrlEnter();
@@ -859,11 +904,18 @@ void Application::drawRenderViewWindow() {
         if (cameraNames.empty()) {
             ImGui::TextDisabled("This model has no cameras.");
         } else if (selectedCamera >= 0) {
-            ImGui::TextDisabled("Scene camera active - orbit/pan/zoom disabled.");
+            ImGui::TextDisabled("Scene camera active - orbit/pan/zoom disabled. Fly mode starts from it.");
         }
         ImGui::Separator();
         if (ImGui::Button("Reset View")) {
             renderViewPanel_.resetView();
+        }
+        ImGui::SameLine();
+        const ImGuiIO& io = ImGui::GetIO();
+        const bool flyKey = ImGui::IsWindowFocused() && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt &&
+                            ImGui::IsKeyPressed(ImGuiKey_F, false);
+        if (ImGui::Button("Fly mode (F)") || flyKey) {
+            startFlyMode();
         }
         ImGui::Separator();
 
@@ -922,9 +974,13 @@ void Application::drawRenderViewWindow() {
                          ImVec2(1.0F, 0.0F));
             const bool imageHovered = ImGui::IsItemHovered();
             const bool sceneCamera = session.renderTargetKind == RenderTargetKind::Model && session.activeCameraIndex >= 0;
-            const ViewGizmoAction gizmo = drawViewGizmo(
-                session.viewMatrix, ImGui::GetItemRectMin(),
-                ImVec2(static_cast<float>(previewWidth), static_cast<float>(previewHeight)), !sceneCamera);
+            const ImVec2 imageMin = ImGui::GetItemRectMin();
+            const ImVec2 imageSize(static_cast<float>(previewWidth), static_cast<float>(previewHeight));
+            const ViewGizmoAction gizmo = drawViewGizmo(session.viewMatrix, imageMin, imageSize,
+                                                        !sceneCamera && !workspace_.flying());
+            if (workspace_.flying()) {
+                drawFlyOverlay(imageMin, imageSize);
+            }
             if (gizmo.lookFrom) {
                 renderViewPanel_.lookFrom(*gizmo.lookFrom);
             }
@@ -948,7 +1004,7 @@ void Application::drawRenderViewWindow() {
         } else {
             ImGui::Dummy(ImVec2(static_cast<float>(previewWidth), static_cast<float>(previewHeight)));
         }
-        ImGui::TextUnformatted("Left drag: orbit | Right drag: pan | Wheel: zoom | Click a gizmo axis to view from it");
+        ImGui::TextUnformatted("Left drag: orbit | Right drag: pan | Wheel: zoom | F: fly mode (WASD)");
     }
     ImGui::End();
 }

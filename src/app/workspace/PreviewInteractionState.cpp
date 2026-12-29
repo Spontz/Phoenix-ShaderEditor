@@ -1,13 +1,17 @@
 #include "app/workspace/PreviewInteractionState.h"
 
 #include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
 
 #include <algorithm>
 #include <cmath>
 
 namespace shadereditor {
 namespace {
-constexpr float kTwoPi = 6.28318530718F;
+constexpr float kPi = 3.14159265359F;
+constexpr float kTwoPi = 2.0F * kPi;
+constexpr float kMaxFlyPitch = 1.55F;    // just short of straight up/down
+constexpr float kFlyUnitsPerScale = 0.15F;  // scene radii per second at speed 1
 }
 
 glm::quat PreviewInteractionState::orientation() const {
@@ -39,13 +43,66 @@ void PreviewInteractionState::lookFrom(const glm::vec3& direction) {
 }
 
 void PreviewInteractionState::zoom(float wheelDelta) {
-    cameraDistance = std::clamp(cameraDistance * std::exp(-wheelDelta * 0.15F), 1.25F * sceneScale, 12.0F * sceneScale);
+    // Orbit zoom stops before entering the model. Closer than that (after flying), the
+    // multiplicative step keeps approaching the pivot without ever jumping back out.
+    const float framingMinimum = 1.25F * sceneScale;
+    const float minimum = cameraDistance >= framingMinimum ? framingMinimum : 0.001F * sceneScale;
+    cameraDistance = std::clamp(cameraDistance * std::exp(-wheelDelta * 0.15F), minimum, 12.0F * sceneScale);
+}
+
+glm::vec3 PreviewInteractionState::eye() const {
+    return panOffset + orientation() * glm::vec3(0.0F, 0.0F, cameraDistance);
+}
+
+void PreviewInteractionState::look(const glm::vec2& delta) {
+    const glm::vec3 position = eye();
+    orbitAngles.x = std::remainder(orbitAngles.x + delta.x, kTwoPi);
+    orbitAngles.y = std::clamp(orbitAngles.y + delta.y, -kMaxFlyPitch, kMaxFlyPitch);
+    panOffset = position - orientation() * glm::vec3(0.0F, 0.0F, cameraDistance);
+}
+
+void PreviewInteractionState::walk(const glm::vec3& input, float seconds) {
+    const glm::vec3 direction = orientation() * glm::vec3(input.x, 0.0F, -input.z) + glm::vec3(0.0F, input.y, 0.0F);
+    if (glm::dot(direction, direction) < 1e-6F) {
+        return;
+    }
+    panOffset += glm::normalize(direction) * (flySpeed * kFlyUnitsPerScale * sceneScale * seconds);
+}
+
+void PreviewInteractionState::levelOut() {
+    const glm::vec3 position = eye();
+    if (std::cos(orbitAngles.y) < -0.001F) {  // upside down: the same direction seen upright
+        orbitAngles.x = std::remainder(orbitAngles.x + kPi, kTwoPi);
+        orbitAngles.y = std::remainder(kPi - orbitAngles.y, kTwoPi);
+    }
+    orbitAngles.y = std::clamp(orbitAngles.y, -kMaxFlyPitch, kMaxFlyPitch);
+    panOffset = position - orientation() * glm::vec3(0.0F, 0.0F, cameraDistance);
+}
+
+void PreviewInteractionState::placeCamera(const glm::mat4& view) {
+    const glm::mat4 world = glm::inverse(view);
+    const glm::vec3 position(world[3]);
+    const glm::vec3 forward = -glm::normalize(glm::vec3(world[2]));
+    lookFrom(-forward);
+    panOffset = position + forward * cameraDistance;
+    levelOut();
+}
+
+void PreviewInteractionState::setPivotDistance(float distance) {
+    const glm::vec3 position = eye();
+    cameraDistance = std::max(distance, 0.001F * sceneScale);
+    panOffset = position - orientation() * glm::vec3(0.0F, 0.0F, cameraDistance);
+}
+
+void PreviewInteractionState::changeFlySpeed(float wheelDelta) {
+    flySpeed = std::clamp(flySpeed * std::pow(1.25F, wheelDelta), 0.05F, 20.0F);
 }
 
 void PreviewInteractionState::reset() {
     orbitAngles = glm::vec2(0.0F);
     panOffset = sceneCenter;
     cameraDistance = 4.0F * sceneScale;
+    flySpeed = 1.0F;
 }
 
 void PreviewInteractionState::setSceneScale(float scale, const glm::vec3& center) {

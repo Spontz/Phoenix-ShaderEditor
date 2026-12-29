@@ -184,6 +184,53 @@ TEST_CASE("imported materials do not leak onto primitives") {
     REQUIRE(renderPrimitive(renderer) == expected);
 }
 
+TEST_CASE("fly mode takes over scene cameras and pivots on the surface when leaving") {
+    if (!openGlTestsEnabled()) return;
+    const HiddenContext context;
+    const auto root = std::filesystem::path(SHADEREDITOR_SOURCE_DIR) / "assets";
+    shadereditor::DiagnosticsState diagnostics;
+    shadereditor::WorkspaceController workspace(diagnostics);
+    REQUIRE(workspace.openShader(root / "shaders" / "model_basic.glsl"));
+    const auto view = [&] { return workspace.renderPreview(64, 64).viewMatrix; };
+    const auto sameView = [](const glm::mat4& a, const glm::mat4& b) {
+        for (int column = 0; column < 4; ++column) {
+            if (glm::distance(a[column], b[column]) > 1e-3F) return false;
+        }
+        return true;
+    };
+
+    // Primitive: leaving puts the orbit pivot on the sphere (distance 4 - radius 1).
+    workspace.selectPrimitive("sphere");
+    const glm::mat4 orbitView = view();
+    workspace.enterFlyMode();
+    REQUIRE(workspace.flying());
+    workspace.orbitPreview({1.0F, 1.0F});
+    workspace.zoomPreview(3.0F);
+    REQUIRE(sameView(view(), orbitView));
+    workspace.exitFlyMode();
+    REQUIRE(std::abs(workspace.renderSession().interactionState.cameraDistance - 3.0F) < 0.05F);
+    REQUIRE(sameView(view(), orbitView));
+
+    // Scene camera: flying starts from its view and continues with the free camera.
+    REQUIRE(workspace.openModel(root / "models" / "CobraRoadster" / "CobraRoadster.glb"));
+    workspace.selectCamera(1);
+    const glm::mat4 sceneView = view();
+    workspace.enterFlyMode();
+    REQUIRE(workspace.selectedCameraIndex() == -1);
+    REQUIRE(sameView(view(), sceneView));
+    shadereditor::FlyInput input;
+    input.move = {0.0F, 0.0F, 1.0F};
+    input.seconds = 0.5F;
+    input.togglePlayback = true;
+    const bool wasPlaying = workspace.playbackClock().isPlaying();
+    workspace.updateFlyMode(input);
+    REQUIRE(workspace.playbackClock().isPlaying() != wasPlaying);
+    REQUIRE(!sameView(view(), sceneView));
+    workspace.exitFlyMode();
+    REQUIRE(!workspace.flying());
+    workspace.releaseOpenGlResources();
+}
+
 TEST_CASE("post-processing renders identity depth time and filters") {
     if (!openGlTestsEnabled()) return;
     const HiddenContext context;

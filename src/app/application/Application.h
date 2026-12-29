@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/platform/FlyModeInput.h"
 #include "app/platform/WindowContext.h"
 #include "app/workspace/DiagnosticsState.h"
 #include "app/workspace/WorkspaceController.h"
@@ -12,6 +13,8 @@
 #include "ui/panels/UniformsPanel.h"
 #include "ui/widgets/DocumentDialogs.h"
 #include "imgui_color_text_edit/TextEditor.h"
+
+#include <imgui.h>
 
 #include <glm/vec4.hpp>
 
@@ -50,6 +53,12 @@ class Application {
     void drawModelInfoWindow();
     void registerPanels();
     void drawUi();
+    // Fly mode: capture the mouse and move the camera with WASD until Esc or F.
+    void startFlyMode();
+    void stopFlyMode();
+    void updateFlyMode();
+    // Crosshair and key help drawn over the preview while flying.
+    void drawFlyOverlay(const ImVec2& imageMin, const ImVec2& imageSize);
     void loadApplicationSettings();
     void saveApplicationSettings();
     void applyEditorTextScale();
@@ -57,6 +66,7 @@ class Application {
 
     // Native window + OpenGL context bootstrap.
     WindowContext windowContext_;
+    FlyModeInput flyModeInput_;
     // Shared log stream rendered by the diagnostics UI.
     DiagnosticsState diagnostics_;
     // Central document, uniform and preview state.

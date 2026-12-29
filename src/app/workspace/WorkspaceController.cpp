@@ -313,38 +313,78 @@ void WorkspaceController::applyUniform(const std::string& name, UniformValue val
 }
 
 void WorkspaceController::orbitPreview(const glm::vec2& delta) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.orbit(delta);
 }
 
 void WorkspaceController::lookFrom(const glm::vec3& direction) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.lookFrom(direction);
 }
 
 void WorkspaceController::panPreview(const glm::vec2& delta) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.pan(delta);
 }
 
 void WorkspaceController::zoomPreview(float wheelDelta) {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.zoom(wheelDelta);
 }
 
 void WorkspaceController::resetPreviewInteraction() {
-    if (usingSceneCamera()) {
+    if (freeCameraLocked()) {
         return;
     }
     renderSession_.interactionState.reset();
+}
+
+void WorkspaceController::enterFlyMode() {
+    if (flying_) {
+        return;
+    }
+    if (usingSceneCamera()) {
+        renderSession_.interactionState.placeCamera(renderSession_.viewMatrix);
+        renderSession_.activeCameraIndex = -1;
+    } else {
+        renderSession_.interactionState.levelOut();
+    }
+    flying_ = true;
+}
+
+void WorkspaceController::updateFlyMode(const FlyInput& input) {
+    if (!flying_) {
+        return;
+    }
+    constexpr float kRadiansPerPixel = 0.0025F;
+    constexpr float kFastMultiplier = 4.0F;
+    auto& camera = renderSession_.interactionState;
+    camera.changeFlySpeed(input.wheel);
+    camera.look(input.mouseDelta * kRadiansPerPixel);
+    camera.walk(input.move, input.seconds * (input.fast ? kFastMultiplier : 1.0F));
+    if (input.togglePlayback) {
+        playbackClock_.isPlaying() ? playbackClock_.pause() : playbackClock_.play();
+    }
+}
+
+void WorkspaceController::exitFlyMode() {
+    if (!flying_) {
+        return;
+    }
+    flying_ = false;
+    // Orbit around what is at the center of the screen, so dragging afterwards feels natural.
+    auto& camera = renderSession_.interactionState;
+    const float scale = camera.sceneScale;
+    const auto distance = previewRenderer_.viewDistanceAtCenter();
+    camera.setPivotDistance(std::clamp(distance.value_or(scale * 0.5F), 0.05F * scale, 4.0F * scale));
 }
 
 void WorkspaceController::refreshUniforms() {

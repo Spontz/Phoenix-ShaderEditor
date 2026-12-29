@@ -16,6 +16,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -40,6 +41,8 @@ class PreviewRenderer {
                               int width,
                               int height);
     bool updatePostProcess(const ShaderPairDocument& document, std::string& errorMessage);
+    // View distance of the surface at the center of the last frame (nullopt over the background).
+    [[nodiscard]] std::optional<float> viewDistanceAtCenter() const;
     void setPostProcessUniforms(const std::vector<UniformDefinition>& uniforms) {
         postProcessUniforms_ = uniforms;
     }
@@ -186,6 +189,7 @@ class PreviewRenderer {
     GLuint msaaDepthBuffer_ {0};
     GLuint mipmapSampler_ {0};
     SceneBounds modelBounds_;
+    glm::mat4 frameProjection_ {1.0F};  // projection of the last rendered frame
     int framebufferWidth_ {0};
     int framebufferHeight_ {0};
     std::string compiledVertexSource_;

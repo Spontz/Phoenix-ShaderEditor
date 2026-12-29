@@ -160,6 +160,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
         // One camera drives the scene pass and the post pass of this frame.
         const ResolvedCamera camera = resolveActiveCamera(session);
         session.viewMatrix = camera.view;
+        frameProjection_ = camera.projection;
         uploadMeshTransforms(program_, camera, previewCamera_.modelMatrix(session.interactionState));
         const int firstMaterialTextureUnit = applyUniforms(program_, session, uniforms);
         // The animator recomputes bone transforms fresh every frame from the current playback
@@ -263,6 +264,7 @@ RenderSession PreviewRenderer::renderFrame(const ShaderPairDocument& document,
     renderPrimitive(*primitive, program_, width, height, session.backgroundColor);
     const ResolvedCamera camera = resolveActiveCamera(session);
     session.viewMatrix = camera.view;
+    frameProjection_ = camera.projection;
     uploadMeshTransforms(program_, camera, previewCamera_.modelMatrix(session.interactionState));
     applyUniforms(program_, session, uniforms);
     applyPrimitiveMaterial(uniforms);
@@ -853,6 +855,20 @@ bool PreviewRenderer::ensureMesh(const PreviewPrimitive& primitive, std::string&
     }
     meshes_.emplace(primitive.id, mesh);
     return true;
+}
+
+std::optional<float> PreviewRenderer::viewDistanceAtCenter() const {
+    if (framebuffer_ == 0 || framebufferWidth_ <= 0 || !hasOpenGlContext()) {
+        return std::nullopt;
+    }
+    float depth = 1.0F;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
+    glReadPixels(framebufferWidth_ / 2, framebufferHeight_ / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    if (depth >= 1.0F) {
+        return std::nullopt;
+    }
+    return frameProjection_[3][2] / (depth * 2.0F - 1.0F + frameProjection_[2][2]);
 }
 
 std::vector<std::string> PreviewRenderer::activeModelAnimationNames() const {
